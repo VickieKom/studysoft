@@ -14,7 +14,8 @@ import {
 import { teacherTimeZone } from "../../access/settings";
 import { briefTemplate, requestBrief, saveBriefTemplate, saveRequestBrief } from "../../crm/brief";
 import { bookIntro, createRequest, deleteRequest, findRequest, introGames, listRequests, moveRequest, saveIntroOutcome } from "../../crm/requests";
-import { dateIn, DURATIONS, timeIn } from "../../../domain/schedule";
+import { dateIn, DURATIONS, timeIn, zonedMoment } from "../../../domain/schedule";
+import { overlappingNames } from "../../schedule/schedule";
 import { formatPastDate } from "../../../domain/homework";
 import { LEVELS } from "../../../domain/student";
 import { briefAnswersSchema, briefTemplateSchema, convenientTimeSchema } from "../../../domain/brief";
@@ -134,6 +135,28 @@ export const requestsRouter = router({
       if (result === "not_found") throw notFound();
       if (result === "invalid") throw new TRPCError({ code: "BAD_REQUEST", message: "Бриф не совпадает с вопросами. Обновите страницу" });
       return { ok: true as const };
+    }),
+
+  /**
+   * The first names of the students with a lesson overlapping an intro at the
+   * teacher's date and time (#383): «Записать на вводный» warns with them, as
+   * the schedule does (#81), and still books. In the teacher's time zone, for
+   * the intro's child may have no card yet.
+   */
+  introOverlaps: teacherProcedure
+    .input(
+      z.object({
+        id: z.uuid(),
+        date: z.iso.date(),
+        time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+        durationMinutes: z.number().int().refine((m) => (DURATIONS as readonly number[]).includes(m)),
+      }),
+    )
+    .output(z.object({ names: z.array(z.string()) }).strict())
+    .query(async ({ ctx, input }) => {
+      if (!(await findRequest(ctx.db, ctx.teacherId, input.id.toLowerCase()))) throw notFound();
+      const zone = await teacherTimeZone(ctx.db, ctx.teacherId);
+      return { names: await overlappingNames(ctx.db, ctx.teacherId, zonedMoment(input.date, input.time, zone), input.durationMinutes) };
     }),
 
   /** «Записать на вводный» (#338): a free intro lesson at the teacher's date and time; the request is «Вводный записан». */
