@@ -9,6 +9,8 @@ const schema = z.object({
   // Where the file adapter of the blob store keeps files (#33; architecture,
   // decision 8). An absolute path on a persistent volume.
   FILES_DIR: z.string().startsWith("/", "FILES_DIR must be an absolute path"),
+  // The teacher whose landing `/` shows (#435). Unset: no landing, `/` leads to the workspace.
+  LANDING_TEACHER_EMAIL: z.email().toLowerCase().optional(),
   // Required: an image built without it must fail to start, not report "dev".
   BUILD_SHA: z.string().min(1),
 });

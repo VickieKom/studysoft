@@ -9,6 +9,8 @@ export default async function TeacherLayout({ children }: { children: ReactNode 
   const { caller } = await teacherCaller();
   // Submissions waiting for the teacher (#36); the number is fresh on every full page load.
   const waiting = await caller.teacher.review.waiting();
+  // «Лендинг» (#435) is there for the teacher the deployment names only.
+  const landing = await caller.teacher.landing.available();
   return (
     <div className="mx-auto min-h-screen max-w-5xl px-8 py-10">
       <nav aria-label="Разделы" className="mb-8 flex flex-wrap gap-2 border-b border-border pb-3">
@@ -21,6 +23,11 @@ export default async function TeacherLayout({ children }: { children: ReactNode 
         <Link href="/teacher/requests" className={item}>
           Привлечение клиентов
         </Link>
+        {landing && (
+          <Link href="/teacher/landing" className={item}>
+            Лендинг
+          </Link>
+        )}
         <Link href="/teacher/schedule" className={item}>
           Расписание
         </Link>

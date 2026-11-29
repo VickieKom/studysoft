@@ -24,7 +24,7 @@ import { type Database, db } from "../db/client";
 import { homework } from "../db/schema";
 
 /** The first bytes of each accepted type: a data URL that lies about its type is refused. */
-function looksLike(type: ImageType, bytes: Uint8Array): boolean {
+export function looksLike(type: ImageType, bytes: Uint8Array): boolean {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
   switch (type) {
     case "image/png":

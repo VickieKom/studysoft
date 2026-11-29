@@ -8,3 +8,14 @@ body {
   font-size: 15px;
   line-height: 22px;
 }
+
+/* The landing at the root and its policy page (#435). */
+.landing {
+  background: var(--landing-bg);
+  color: var(--landing-ink);
+  font-size: 17px;
+  line-height: 1.6;
+}
+.landing-link {
+  color: var(--landing-deep-sea);
+}

@@ -12,6 +12,7 @@ import { agentPrepRouter } from "./agent/prep";
 import { agentTextbooksRouter } from "./agent/textbooks";
 import { agentStudentsRouter } from "./agent/students";
 import { healthRouter } from "./public/health";
+import { landingPublicRouter } from "./public/landing";
 import { linksRouter } from "./public/links";
 import { studentAssessmentsRouter } from "./student/assessments";
 import { studentGamesRouter } from "./student/games";
@@ -37,6 +38,7 @@ import { textbooksRouter } from "./teacher/textbooks";
 import { goalRouter } from "./teacher/goal";
 import { requestsRouter } from "./teacher/requests";
 import { homeRouter } from "./teacher/home";
+import { landingRouter } from "./teacher/landing";
 import { prepRouter } from "./teacher/prep";
 import { reportsRouter } from "./teacher/reports";
 import { assessmentsRouter } from "./teacher/assessments";
@@ -46,6 +48,7 @@ import { lessonModeRouter } from "./teacher/lesson-mode";
 export const appRouter = router({
   health: healthRouter,
   links: linksRouter,
+  landing: landingPublicRouter,
   student: mergeRouters(
     studentMeRouter,
     router({ homework: studentHomeworkRouter, assessments: studentAssessmentsRouter, games: studentGamesRouter, videos: studentVideosRouter, vocabulary: studentVocabularyRouter }),
@@ -61,6 +64,7 @@ export const appRouter = router({
     progress: progressRouter,
     goal: goalRouter,
     requests: requestsRouter,
+    landing: landingRouter,
     reports: reportsRouter,
     assessments: assessmentsRouter,
     links: linksTeacherRouter,
@@ -110,6 +114,7 @@ export { handleBankFileRequest } from "../library/task-bank";
 export { handleAssessmentFileRemove, handleAssessmentFileRequest, handleAssessmentFileUpload } from "../assessment/files";
 
 /** The recordings «было» and «стало» of a parent's report (#269): the teacher's, and the parent's once published. */
+export { handleLandingPhotoRequest } from "../landing/landing";
 export { handleReportRecordingRemove, handleReportRecordingRequest, handleReportRecordingUpload } from "../crm/report-recordings";
 
 /** True when a procedure refused because there is no valid session. */

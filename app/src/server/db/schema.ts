@@ -1333,3 +1333,21 @@ export const videoAnswer = pgTable(
     index("video_answer_student_id_idx").on(t.studentId),
   ],
 );
+
+/**
+ * The landing page at the root (#435): one per platform, written by the
+ * teacher the deployment names (`LANDING_TEACHER_EMAIL`). The draft is what
+ * «Лендинг» edits; «Опубликовать» copies it to `published`, which `/` shows
+ * to anyone; «Снять с публикации» clears it. Both are a LandingContent
+ * (domain/landing.ts), photos as "blob:<id>" references.
+ */
+export const landing = pgTable("landing", {
+  teacherId: uuid("teacher_id")
+    .primaryKey()
+    .references(() => teacher.id),
+  draft: jsonb("draft").notNull(),
+  published: jsonb("published"),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});

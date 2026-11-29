@@ -5,6 +5,9 @@
  * Student screens take their accent from --accent-*; green is the default
  * theme. A theme never changes the background, text, borders, or the colours
  * that mark an answer right or wrong.
+ *
+ * The landing at the root (#435) has a palette of its own, from the teacher's
+ * personal brand (draft of 2026-11-29): --landing-*. The workspace keeps its look.
  */
 :root {
   --bg: #ffffff;
@@ -44,6 +47,17 @@
   --control-height-student: 44px;
 
   --font-sans: "Manrope Variable", system-ui, sans-serif;
+
+  --landing-bg: #ffffff;
+  --landing-lavender: #f7f5fe;
+  --landing-mint: #eafbfa;
+  --landing-purple: #684bb5;
+  --landing-purple-hover: #573c9e;
+  --landing-ink: #3f3268;
+  --landing-turquoise: #9febea;
+  --landing-sea: #36baba;
+  --landing-deep-sea: #13676f;
+  --landing-line: #e3ddf6;
 }
 
 @theme inline {
@@ -72,6 +86,16 @@
   --color-danger: var(--danger);
   --color-danger-bg: var(--danger-bg);
   --color-on-accent: var(--on-accent);
+  --color-landing-bg: var(--landing-bg);
+  --color-landing-lavender: var(--landing-lavender);
+  --color-landing-mint: var(--landing-mint);
+  --color-landing-purple: var(--landing-purple);
+  --color-landing-purple-hover: var(--landing-purple-hover);
+  --color-landing-ink: var(--landing-ink);
+  --color-landing-turquoise: var(--landing-turquoise);
+  --color-landing-sea: var(--landing-sea);
+  --color-landing-deep-sea: var(--landing-deep-sea);
+  --color-landing-line: var(--landing-line);
 
   --radius-control: var(--radius-control);
   --radius-card: var(--radius-card);
