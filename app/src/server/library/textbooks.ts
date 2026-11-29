@@ -182,7 +182,8 @@ export async function addTeachersBook(
   return added;
 }
 
-type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+/** A transaction of `db`, for the reads a locking write repeats inside it. */
+export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /**
  * Takes the set's teacher's book off (#417): its pages and its row. The file
@@ -190,7 +191,7 @@ type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
  * the book gone and fails, which leaves nothing behind. Its blobs are left to
  * the cleanup of unreferenced ones.
  */
-async function dropTeachersBook(tx: Tx, textbookId: string): Promise<boolean> {
+export async function dropTeachersBook(tx: Tx, textbookId: string): Promise<boolean> {
   const [book] = await tx
     .select({ id: textbookFile.id })
     .from(textbookFile)
@@ -270,7 +271,7 @@ export async function listTextbooks(db: Database, teacherId: string) {
 }
 
 /** One set of this teacher with its books (status and pages), tracks and videos (#329), or null. */
-export async function findTextbook(db: Database, teacherId: string, id: string) {
+export async function findTextbook(db: Database | Tx, teacherId: string, id: string) {
   const [row] = await db
     .select({ id: textbook.id, title: textbook.title, level: textbook.level })
     .from(textbook)

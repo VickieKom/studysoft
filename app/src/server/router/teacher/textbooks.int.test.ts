@@ -5,7 +5,7 @@ import { removeUnreferencedBlobs } from "../../blob/store";
 import { closeDb, db } from "../../db/client";
 import { blob, textbook, textbookFile, textbookPage } from "../../db/schema";
 import { env } from "../../env";
-import { renderBook } from "../../library/textbooks";
+import { dropTeachersBook, renderBook } from "../../library/textbooks";
 import { mp3, pdf } from "../../testing/files";
 import { seedTeachers, signedInHeaders } from "../../testing/requests";
 import { createServerCaller, handleRouterRequest, handleTextbookFileRequest, handleTextbookUpload } from "../index";
@@ -337,6 +337,80 @@ describe("textbook sets", () => {
     expect(view.problems).toEqual([]);
     // Nothing to remove the second time.
     await expect(teacher.teacher.textbooks.removeTeachersBook({ textbookId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("make a structure save wait for «Убрать» holding the set, then check it against the books left (#417)", async () => {
+    const files = [(await upload(teacherHeaders, "book", pdf(3))).body!.file!, (await upload(teacherHeaders, "book", pdf(3))).body!.file!];
+    const { id } = await teacher.teacher.textbooks.create({
+      title: "Saved while removed",
+      level: "A2",
+      books: [
+        { kind: "students_book", name: "book.pdf", file: files[0]! },
+        { kind: "teachers_book", name: "teachers-book.pdf", file: files[1]! },
+      ],
+      tracks: [],
+    });
+    await rendered(id);
+    // No draft is kept, so the removal leaves the revision the form loaded as it was.
+    const { revision } = await teacher.teacher.textbooks.structure({ id });
+    const structure = {
+      units: [{ title: "Unit 1", lessons: [{ title: "1.1", pages: { students_book: { from: 1, to: 1 }, teachers_book: { from: 2, to: 3 } }, tracks: [], words: [] }] }],
+    };
+
+    // «Убрать» holds the set's row and has taken the teacher's book off.
+    let locked!: () => void;
+    let release!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const removing = db().transaction(async (tx) => {
+      await tx.select({ id: textbook.id }).from(textbook).where(eq(textbook.id, id)).for("update");
+      await dropTeachersBook(tx, id);
+      locked();
+      await released;
+    });
+    await isLocked;
+    const saving = teacher.teacher.textbooks.saveStructure({ id, structure, revision, confirm: true }).catch((e: unknown) => e);
+    expect(await Promise.race([saving, new Promise((resolve) => setTimeout(() => resolve("waiting"), 300))])).toBe("waiting");
+    release();
+    await removing;
+    expect(await saving).toMatchObject({ code: "BAD_REQUEST" });
+    const [row] = await db().select({ structure: textbook.structure }).from(textbook).where(eq(textbook.id, id));
+    expect(row!.structure).toBeNull();
+  });
+
+  it("make a page the rendering still writes wait for the removal of its book, then fail and leave no page (#417)", async () => {
+    const files = [(await upload(teacherHeaders, "book", pdf(3))).body!.file!, (await upload(teacherHeaders, "book", pdf(2))).body!.file!];
+    const { id } = await teacher.teacher.textbooks.create({
+      title: "Removed while rendering",
+      level: "A2",
+      books: [
+        { kind: "students_book", name: "book.pdf", file: files[0]! },
+        { kind: "teachers_book", name: "teachers-book.pdf", file: files[1]! },
+      ],
+      tracks: [],
+    });
+    const book = (await rendered(id)).books.find((b) => b.kind === "teachers_book")!.id;
+
+    let locked!: () => void;
+    let release!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const removing = db().transaction(async (tx) => {
+      expect(await dropTeachersBook(tx, id)).toBe(true);
+      locked();
+      await released;
+    });
+    await isLocked;
+    // What renderBook writes for each page, a page past the ones it has.
+    const writing = db()
+      .insert(textbookPage)
+      .values({ fileId: book, number: 99, blobId: files[1]! })
+      .then(() => "written", () => "failed");
+    expect(await Promise.race([writing, new Promise((resolve) => setTimeout(() => resolve("waiting"), 300))])).toBe("waiting");
+    release();
+    await removing;
+    expect(await writing).toBe("failed");
+    expect(await db().select().from(textbookPage).where(eq(textbookPage.fileId, book))).toEqual([]);
   });
 
   it("keep their files through the cleanup, however old", async () => {
