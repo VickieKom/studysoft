@@ -13,7 +13,7 @@ import {
 import { BOOK_KINDS, BOOK_LABELS, type BookKind } from "../../domain/textbook";
 import type { Database } from "../db/client";
 import { textbook } from "../db/schema";
-import { findTextbook } from "./textbooks";
+import { findTextbook, type Tx } from "./textbooks";
 
 type Found = NonNullable<Awaited<ReturnType<typeof findTextbook>>>;
 
@@ -53,6 +53,17 @@ export function checkStructure(found: Found, input: unknown): { ok: true; struct
     })),
   };
   return { ok: true, structure: withIds };
+}
+
+/**
+ * What no longer fits in the confirmed structure (#417): a range past a book
+ * replaced by a shorter one, a book taken off. Empty while a book is still
+ * rendering, whose pages are not known yet.
+ */
+export function structureProblems(found: Found, structure: TextbookStructure | null): string[] {
+  if (!structure || found.books.some((b) => b.status === "rendering")) return [];
+  const checked = checkStructure(found, structure);
+  return checked.ok ? [] : checked.errors;
 }
 
 /** The draft as the teacher's form loaded it: saving or confirming is refused when another draft replaced it meanwhile. */
@@ -96,22 +107,20 @@ type Saved = "saved" | "not_found" | "conflict" | { errors: string[] };
  * has saved edits of her own, the assistant is refused until she confirms.
  */
 export async function saveAssistantStructure(db: Database, teacherId: string, textbookId: string, input: unknown): Promise<Saved> {
-  const found = await findTextbook(db, teacherId, textbookId);
-  if (!found) return "not_found";
-  const checked = checkStructure(found, input);
-  if (!checked.ok) return { errors: checked.errors };
-  const rows = await db
-    .update(textbook)
-    .set({ structureDraft: checked.structure, structureDraftBy: "assistant" })
-    .where(
-      and(
-        eq(textbook.id, textbookId),
-        eq(textbook.teacherId, teacherId),
-        sql`coalesce(${textbook.structureDraftBy}, 'assistant') = 'assistant'`,
-      ),
-    )
-    .returning({ id: textbook.id });
-  return rows.length > 0 ? "saved" : "conflict";
+  return checkedInLockedSet(db, teacherId, textbookId, input, async (tx, structure) => {
+    const rows = await tx
+      .update(textbook)
+      .set({ structureDraft: structure, structureDraftBy: "assistant" })
+      .where(
+        and(
+          eq(textbook.id, textbookId),
+          eq(textbook.teacherId, teacherId),
+          sql`coalesce(${textbook.structureDraftBy}, 'assistant') = 'assistant'`,
+        ),
+      )
+      .returning({ id: textbook.id });
+    return rows.length > 0 ? "saved" : "conflict";
+  });
 }
 
 /**
@@ -127,20 +136,41 @@ export async function saveTeacherStructure(
   revision: string,
   confirm: boolean,
 ): Promise<Saved> {
-  const found = await findTextbook(db, teacherId, textbookId);
-  if (!found) return "not_found";
-  const checked = checkStructure(found, input);
-  if (!checked.ok) return { errors: checked.errors };
-  const rows = await db
-    .update(textbook)
-    .set(
-      confirm
-        ? { structure: checked.structure, structureDraft: null, structureDraftBy: null }
-        : { structureDraft: checked.structure, structureDraftBy: "teacher" },
-    )
-    .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId), sql`${draftRevision} = ${revision}`))
-    .returning({ id: textbook.id });
-  return rows.length > 0 ? "saved" : "conflict";
+  return checkedInLockedSet(db, teacherId, textbookId, input, async (tx, structure) => {
+    const rows = await tx
+      .update(textbook)
+      .set(confirm ? { structure, structureDraft: null, structureDraftBy: null } : { structureDraft: structure, structureDraftBy: "teacher" })
+      .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId), sql`${draftRevision} = ${revision}`))
+      .returning({ id: textbook.id });
+    return rows.length > 0 ? "saved" : "conflict";
+  });
+}
+
+/**
+ * Checks a structure against the set's books and writes it in one
+ * transaction holding the set's row (#417): «Заменить» and «Убрать» lock
+ * that row first, so a book cannot leave between the check and the write.
+ */
+async function checkedInLockedSet(
+  db: Database,
+  teacherId: string,
+  textbookId: string,
+  input: unknown,
+  write: (tx: Tx, structure: TextbookStructure) => Promise<Saved>,
+): Promise<Saved> {
+  return db.transaction(async (tx) => {
+    const [own] = await tx
+      .select({ id: textbook.id })
+      .from(textbook)
+      .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId)))
+      .for("update");
+    if (!own) return "not_found";
+    const found = await findTextbook(tx, teacherId, textbookId);
+    if (!found) return "not_found";
+    const checked = checkStructure(found, input);
+    if (!checked.ok) return { errors: checked.errors };
+    return write(tx, checked.structure);
+  });
 }
 
 /** One lesson of a textbook's confirmed structure, with its books' page ranges, its tracks and its videos (#329), or null. */
