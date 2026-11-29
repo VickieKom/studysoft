@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { priceLine } from "@/domain/offer";
 import { routerClient } from "./router-client";
 
-type Offer = Awaited<ReturnType<typeof routerClient.offers.view.query>>;
+type Offer = Awaited<ReturnType<typeof routerClient.offers.view.mutate>>;
 
 /** Kept for the tab, so a reload of the clean address still shows the offer. */
 const TOKEN_KEY = "studysoft:offer";
@@ -43,7 +43,7 @@ export function OfferPage() {
       void Promise.resolve().then(() => setGone(true));
       return;
     }
-    routerClient.offers.view.query({ token }).then(setOffer, () => setGone(true));
+    routerClient.offers.view.mutate({ token }).then(setOffer, () => setGone(true));
   }, []);
 
   if (gone) {

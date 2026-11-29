@@ -81,8 +81,9 @@ function RequestOffer({ requestId, offer, familyTime }: { requestId: string; off
     }
   }
 
+  // The parent gets the offer on the screen: an edit not yet saved is saved first.
   async function copy(what: "url" | "text") {
-    setError(null);
+    if (!(await save())) return;
     try {
       const sent = await routerClient.teacher.requests.sendOffer.mutate({ id: requestId });
       await navigator.clipboard.writeText(sent[what]);
@@ -192,10 +193,10 @@ function RequestOffer({ requestId, offer, familyTime }: { requestId: string; off
         <Button disabled={state === "saving"} onClick={() => void save()}>
           Сохранить оффер
         </Button>
-        <Button variant="secondary" onClick={() => void copy("url")}>
+        <Button variant="secondary" disabled={state === "saving"} onClick={() => void copy("url")}>
           Ссылка на оффер
         </Button>
-        <Button variant="secondary" onClick={() => void copy("text")}>
+        <Button variant="secondary" disabled={state === "saving"} onClick={() => void copy("text")}>
           Текст для мессенджера
         </Button>
         <span role="status" className="text-small text-text-secondary">
@@ -211,9 +212,14 @@ function RequestOffer({ requestId, offer, familyTime }: { requestId: string; off
   );
 }
 
-/** «Стал учеником» (#340): the student's card, filled in from the request and its brief, opens at once. */
-export function BecomeStudent({ requestId }: { requestId: string }) {
+/**
+ * «Стал учеником» (#340): the student's card, filled in from the request and
+ * its brief, opens at once. When neither the offer nor the intro has a level,
+ * it is asked for first (product owner, 2026-11-29).
+ */
+export function BecomeStudent({ requestId, knownLevel }: { requestId: string; knownLevel: Level | null }) {
   const router = useRouter();
+  const [level, setLevel] = useState<Level | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -221,7 +227,7 @@ export function BecomeStudent({ requestId }: { requestId: string }) {
     setBusy(true);
     setError(null);
     try {
-      const { studentId } = await routerClient.teacher.requests.becomeStudent.mutate({ id: requestId });
+      const { studentId } = await routerClient.teacher.requests.becomeStudent.mutate({ id: requestId, ...(level ? { level } : {}) });
       router.push(`/teacher/students/${studentId}`);
     } catch (cause) {
       setBusy(false);
@@ -230,8 +236,21 @@ export function BecomeStudent({ requestId }: { requestId: string }) {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <Button disabled={busy} onClick={() => void become()}>
+    <div role="group" aria-label="Стал учеником" className="flex flex-wrap items-end gap-3">
+      {!knownLevel && (
+        <label className={label}>
+          Уровень
+          <select value={level} onChange={(event) => setLevel(event.target.value as Level | "")} className={field}>
+            <option value="">—</option>
+            {LEVELS.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <Button disabled={busy || (!knownLevel && !level)} onClick={() => void become()}>
         Стал учеником
       </Button>
       {error && (

@@ -23,10 +23,13 @@ export const offersRouter = router({
   // of its link: the child's first name, the offer and the teacher's contact,
   // never the brief, the intro's notes or the parent's contact. An unknown,
   // closed and old token all answer NOT_FOUND. Read only: it opens no session.
+  // A mutation although it changes nothing: tRPC sends a query's input in the
+  // address, and the token must travel in the request body, never into an
+  // access log (architecture 8.1), as `links.exchange` does.
   view: publicProcedure
     .input(z.object({ token: z.string().min(1).max(200) }))
     .output(publicOffer)
-    .query(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input }) => {
       // shortcut: no attempt limit per client address, add with the proxy setup (#54)
       const found = await offerByToken(ctx.db, input.token);
       if (!found) throw new TRPCError({ code: "NOT_FOUND" });

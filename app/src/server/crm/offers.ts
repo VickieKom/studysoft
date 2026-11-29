@@ -206,7 +206,12 @@ export async function offerByToken(database: Database, token: string): Promise<P
  * and its link is closed. The request is locked first, so two presses make
  * one student and a «Отказ» at the same moment either waits or wins.
  */
-export async function becomeStudent(database: Database, teacherId: string, requestId: string): Promise<{ studentId: string } | "declined" | "done" | "not_found"> {
+export async function becomeStudent(
+  database: Database,
+  teacherId: string,
+  requestId: string,
+  chosenLevel: Level | null,
+): Promise<{ studentId: string } | "declined" | "done" | "no_level" | "not_found"> {
   const brief = await requestBrief(database, teacherId, requestId);
   const zone = await teacherTimeZone(database, teacherId);
   return database.transaction(async (tx) => {
@@ -232,7 +237,10 @@ export async function becomeStudent(database: Database, teacherId: string, reque
       .select({ level: clientRequestOffer.level })
       .from(clientRequestOffer)
       .where(and(eq(clientRequestOffer.requestId, requestId), eq(clientRequestOffer.teacherId, teacherId)));
-    const level = ((offer?.level ?? request.introLevel) as Level | null) ?? "A1";
+    // The offer's level, else the intro's, else the one the teacher chose at
+    // «Стал учеником»; never made up (product owner, 2026-11-29).
+    const level = (offer?.level ?? request.introLevel ?? chosenLevel) as Level | null;
+    if (!level) return "no_level" as const;
     const fromBrief = brief?.saved ? cardFromBrief(brief) : { interests: null, familyGoal: null, gaps: null };
     const card = {
       firstName: request.firstName,

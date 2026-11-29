@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { STARTING_BRIEF } from "./brief";
-import { answerText, cardFromBrief, convenientTimeText, introNote, offerText } from "./offer";
+import { answerText, cardFromBrief, convenientTimeText, introNote, MAX_INTRO_NOTE_LENGTH, offerText } from "./offer";
 
 // The offer's text and what «Стал учеником» takes from the brief (#340).
 // The answers are synthetic.
@@ -52,6 +52,12 @@ describe("the brief on the student's card", () => {
       ].join("\n"),
     );
     expect(introNote(null, { level: null, notes: null })).toBe("Бриф вводного");
+  });
+
+  it("cuts a note longer than a teacher's note may be, so it stays editable", () => {
+    const note = introNote(null, { level: "A1", notes: "а".repeat(MAX_INTRO_NOTE_LENGTH * 2) });
+    expect(note).toHaveLength(MAX_INTRO_NOTE_LENGTH);
+    expect(note.endsWith("…")).toBe(true);
   });
 
   it("says nothing of «Удобное время» when it is empty", () => {

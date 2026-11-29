@@ -54,7 +54,7 @@ export default async function RequestPage({ params }: Props) {
         {request.schoolYear && <span>{request.schoolYear} класс</span>}
         {request.contact && <span>{request.contact}</span>}
       </p>
-      {open && <BecomeStudent requestId={request.id} />}
+      {open && <BecomeStudent requestId={request.id} knownLevel={offer.level ?? request.introLevel} />}
       {/* Booked from «Заявка» only (#338): later stages have their intro, or are past it. */}
       {request.stage === "request" && <IntroBooking requestId={request.id} today={todayIn((await caller.teacher.settings.get()).timeZone)} />}
       {games.length > 0 && (

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, db } from "../../db/client";
 import { clientRequest, clientRequestOffer, introBriefTemplate } from "../../db/schema";
 import { seedTeachers, signedInHeaders } from "../../testing/requests";
-import { createServerCaller } from "../index";
+import { createServerCaller, handleRouterRequest, ROUTER_ENDPOINT } from "../index";
 
 // The offer for the parent and «Стал учеником» (#340): the offer's page reads
 // the offer by its link's token and nothing else; «Отказ» and «Стал учеником»
@@ -119,6 +119,24 @@ describe("the offer", () => {
     await expect(anyone().offers.view({ token: "not-a-token" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("takes the token only in a request body: a GET with it in the address is refused, so it never reaches an access log", async () => {
+    const id = await newRequest("Тело");
+    await withBrief(id);
+    await teacher.teacher.requests.saveOffer({ id, ...offerContent });
+    const token = tokenOf((await teacher.teacher.requests.sendOffer({ id })).url);
+    const base = `http://localhost${ROUTER_ENDPOINT}/offers.view`;
+
+    const inAddress = await handleRouterRequest(new Request(`${base}?input=${encodeURIComponent(JSON.stringify({ token }))}`));
+    expect(inAddress.ok).toBe(false);
+    expect(await inAddress.text()).not.toContain("Тело");
+
+    const inBody = await handleRouterRequest(
+      new Request(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }),
+    );
+    expect(inBody.ok).toBe(true);
+    expect(await inBody.text()).toContain("Тело");
+  });
+
   it("is closed by «Отказ», and the next copy after it is taken back reissues the link under a new token", async () => {
     const id = await newRequest("Перевыпуск");
     await teacher.teacher.requests.saveOffer({ id, ...offerContent });
@@ -185,10 +203,13 @@ describe("«Стал учеником»", () => {
     expect((await teacher.teacher.students.get({ id: studentId })).firstName).toBe("Новенькая");
   });
 
-  it("works without an offer or a brief, and is refused after «Отказ»", async () => {
+  it("works without an offer or a brief once the level is given, and is refused after «Отказ»", async () => {
     const id = await newRequest("Безоффера", "");
-    const { studentId } = await teacher.teacher.requests.becomeStudent({ id });
-    expect(await teacher.teacher.students.get({ id: studentId })).toMatchObject({ firstName: "Безоффера", status: "active", level: "A1" });
+    // No offer and no intro: the level is asked for, never made up.
+    await expect(teacher.teacher.requests.becomeStudent({ id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await teacher.teacher.requests.get({ id })).stage).toBe("request");
+    const { studentId } = await teacher.teacher.requests.becomeStudent({ id, level: "A2" });
+    expect(await teacher.teacher.students.get({ id: studentId })).toMatchObject({ firstName: "Безоффера", status: "active", level: "A2" });
 
     const declined = await newRequest("Отказавшая");
     await teacher.teacher.requests.move({ id: declined, stage: "declined", reason: "time", comment: "" });

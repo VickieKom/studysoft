@@ -82,6 +82,9 @@ export function cardFromBrief(brief: BriefForCard): { interests: string | null; 
  * The note «Стал учеником» leaves on the card: the whole brief, every
  * question answered, «Удобное время», and the intro's level and notes.
  */
+/** As long as a note the teacher writes can be (the notes procedure's limit), so the note stays editable. */
+export const MAX_INTRO_NOTE_LENGTH = 20_000;
+
 export function introNote(brief: BriefForCard | null, intro: { level: Level | null; notes: string | null }): string {
   const lines = ["Бриф вводного"];
   if (brief) {
@@ -94,5 +97,6 @@ export function introNote(brief: BriefForCard | null, intro: { level: Level | nu
   }
   const outcome = [intro.level, intro.notes?.trim()].filter((part) => part).join(". ");
   if (outcome) lines.push(`Итог вводного: ${outcome}`);
-  return lines.join("\n");
+  const note = lines.join("\n");
+  return note.length > MAX_INTRO_NOTE_LENGTH ? `${note.slice(0, MAX_INTRO_NOTE_LENGTH - 1)}…` : note;
 }

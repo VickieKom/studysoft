@@ -276,13 +276,14 @@ export const requestsRouter = router({
 
   /** «Стал учеником»: the card, filled in from the request and its brief; at any stage but «Отказ». */
   becomeStudent: teacherProcedure
-    .input(z.object({ id: z.uuid() }))
+    .input(z.object({ id: z.uuid(), level: z.enum(LEVELS).optional() }))
     .output(z.object({ studentId: z.uuid() }).strict())
     .mutation(async ({ ctx, input }) => {
-      const result = await becomeStudent(ctx.db, ctx.teacherId, input.id.toLowerCase());
+      const result = await becomeStudent(ctx.db, ctx.teacherId, input.id.toLowerCase(), input.level ?? null);
       if (result === "not_found") throw notFound();
       if (result === "declined") throw new TRPCError({ code: "CONFLICT", message: "Заявка в отказе: сначала верните её на другой этап" });
       if (result === "done") throw new TRPCError({ code: "CONFLICT", message: "Ребёнок уже стал учеником" });
+      if (result === "no_level") throw new TRPCError({ code: "BAD_REQUEST", message: "Укажите уровень ученика" });
       return result;
     }),
 
