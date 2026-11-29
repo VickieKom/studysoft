@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LINK_SESSION_COOKIES } from "../../access/links";
 import { removeUnreferencedBlobs } from "../../blob/store";
@@ -221,6 +221,35 @@ describe("textbook sets", () => {
     // The file already in the set cannot be added again either.
     const other = await newTextbook("Another set");
     await expect(teacher.teacher.textbooks.addTeachersBook({ textbookId: other, name: "tb.pdf", file })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("make a second addition of a teacher's book wait for one holding the set, then refuse it (#414)", async () => {
+    const id = await newTextbook("Two additions at once");
+    const first = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
+    const second = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
+
+    // Another addition holds the set's row and has found no teacher's book yet.
+    let locked!: () => void;
+    let release!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holding = db().transaction(async (tx) => {
+      await tx.select({ id: textbook.id }).from(textbook).where(eq(textbook.id, id)).for("update");
+      locked();
+      await released;
+      await tx.insert(textbookFile).values({ textbookId: id, kind: "teachers_book", name: "first.pdf", blobId: first, position: 0, renderStatus: "queued" });
+    });
+    await isLocked;
+    const adding = teacher.teacher.textbooks.addTeachersBook({ textbookId: id, name: "second.pdf", file: second }).catch((e: unknown) => e);
+    expect(await Promise.race([adding, new Promise((resolve) => setTimeout(() => resolve("waiting"), 300))])).toBe("waiting");
+    release();
+    await holding;
+    expect(await adding).toMatchObject({ code: "BAD_REQUEST", message: "Teacher's Book в учебнике уже есть" });
+    const teachersBooks = await db()
+      .select({ name: textbookFile.name })
+      .from(textbookFile)
+      .where(and(eq(textbookFile.textbookId, id), eq(textbookFile.kind, "teachers_book")));
+    expect(teachersBooks).toEqual([{ name: "first.pdf" }]);
   });
 
   it("keep their files through the cleanup, however old", async () => {
