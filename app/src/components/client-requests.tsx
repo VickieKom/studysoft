@@ -14,6 +14,7 @@ import {
   REQUEST_SOURCE_LABELS,
   REQUEST_SOURCES,
   REQUEST_STAGE_LABELS,
+  MOVABLE_STAGES,
   REQUEST_STAGES,
   type RequestSource,
   type RequestStage,
@@ -79,7 +80,7 @@ export function ClientRequests({ requests, today }: { requests: ClientRequestVie
     }
   }
 
-  function onStage(id: string, stage: RequestStage) {
+  function onStage(id: string, stage: (typeof MOVABLE_STAGES)[number]) {
     if (stage === "declined") {
       setDeclining(id);
       declineDialog.current?.showModal();
@@ -132,19 +133,22 @@ export function ClientRequests({ requests, today }: { requests: ClientRequestVie
                         </span>
                       )}
                       <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label="Этап"
-                          value={request.stage}
-                          disabled={busy}
-                          onChange={(event) => onStage(request.id, event.target.value as RequestStage)}
-                          className={field}
-                        >
-                          {REQUEST_STAGES.map((s) => (
-                            <option key={s} value={s}>
-                              {REQUEST_STAGE_LABELS[s]}
-                            </option>
-                          ))}
-                        </select>
+                        {/* «Стал учеником» is not chosen by hand, nor left: the card is made (#340). */}
+                        {request.stage !== "became_student" && (
+                          <select
+                            aria-label="Этап"
+                            value={request.stage}
+                            disabled={busy}
+                            onChange={(event) => onStage(request.id, event.target.value as (typeof MOVABLE_STAGES)[number])}
+                            className={field}
+                          >
+                            {MOVABLE_STAGES.map((s) => (
+                              <option key={s} value={s}>
+                                {REQUEST_STAGE_LABELS[s]}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         <Link href={`/teacher/requests/${request.id}`} className="text-small text-green-600 hover:text-green-700">
                           Открыть
                         </Link>
