@@ -10,14 +10,17 @@
 // the offer only, never the brief or the notes; the parent only reads it and
 // writes to the teacher with «Написать» (product owner, 2026-11-29).
 // «Текст для мессенджера» copies the offer as text. Copying either marks the
-// offer «отправлен» and moves the request to «Оффер отправлен».
+// offer «отправлен» and moves the request to «Оффер отправлен». What is
+// copied is the offer on the screen: an edit not yet saved is saved first.
 // «Стал учеником» is there at any stage but «Отказ», with or without an offer
 // (product owner, 2026-11-29): it opens a new student card filled in from the
 // request and its brief — the name, the age, the school year, the parent's
 // contact, the level; «Интересы ребёнка» → «Интересы», «Цели» and «Главная
 // метрика» → «Цель семьи», «Боли» and «Проблемы в школе» → «Пробелы», the
 // whole brief with «Удобное время» and the intro's notes → a note; status
-// «Занимается». The request moves to «Стал учеником», and the offer's link
+// «Занимается». When neither the offer nor the intro has a level, «Стал
+// учеником» asks for it first (product owner, 2026-11-29). The request moves
+// to «Стал учеником», and the offer's link
 // stops opening, as it does after «Отказ». That no procedure of the offer's
 // page returns the brief or the notes is pinned by an integration test.
 //
@@ -362,6 +365,22 @@ test("«Текст для мессенджера» copies the offer as text", as
   expect(text).not.toContain("стесняется отвечать");
 });
 
+test("a copy right after an edit, without «Сохранить оффер», sends the offer as it is on the screen", async ({
+  page,
+}) => {
+  await openRequest(page, "Офферная");
+  const offer = page.getByRole("region", { name: "Оффер" });
+  await offer.getByLabel("Цена занятия").fill("1200");
+  const text = await copy(page, control(page, "Текст для мессенджера"));
+  expect(text).toContain("1200");
+  expect(text).not.toContain("1000");
+
+  await openRequest(page, "Офферная");
+  await expect(
+    page.getByRole("region", { name: "Оффер" }).getByLabel("Цена занятия"),
+  ).toHaveValue("1200");
+});
+
 test("«Стал учеником» opens a card filled in from the request and the brief; the request is «Стал учеником» and the offer's link no longer opens", async ({
   page,
   browser,
@@ -411,13 +430,19 @@ test("«Стал учеником» works without an offer, straight from «За
 }) => {
   await newRequest(page, "Сразуученица");
   await openRequest(page, "Сразуученица");
+  // No offer and no intro: the level is asked for, never made up.
+  const become = page.getByRole("group", { name: "Стал учеником" });
+  await expect(control(page, "Стал учеником")).toBeDisabled();
+  await become.getByLabel("Уровень").selectOption({ label: "A2" });
   await control(page, "Стал учеником").click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Сразуученица" }),
   ).toBeVisible();
+  const card = page.getByRole("main");
   await expect(
-    page.getByRole("main").getByText("Занимается", { exact: true }).first(),
+    card.getByText("Занимается", { exact: true }).first(),
   ).toBeVisible();
+  await expect(card.getByText("A2", { exact: true }).first()).toBeVisible();
   await expectStage(page, "Сразуученица", "Стал учеником");
 });
 
