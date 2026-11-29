@@ -73,7 +73,7 @@ async function fillLanding(page: Page) {
   await header.getByLabel("Подпись").fill("педагог английского");
 
   const first = block(page, "Первый экран");
-  await first.getByLabel("Заголовок").fill(TITLE);
+  await first.getByLabel("Заголовок", { exact: true }).fill(TITLE);
   await first.getByLabel("Подзаголовок").fill("Индивидуальные онлайн-занятия для синтетических школьников.");
   await first.getByLabel("Слоган").fill("Сначала смелость, потом оценки.");
   await first.getByLabel("Полоса доверия").fill("Педагогическое образование\nПробный урок бесплатно");
@@ -92,7 +92,7 @@ async function fillLanding(page: Page) {
   }
 
   const about = block(page, "Обо мне");
-  await about.getByLabel("Заголовок").fill("Привет, я Синтия");
+  await about.getByLabel("Заголовок", { exact: true }).fill("Привет, я Синтия");
   await about.getByLabel("Текст").fill("Первый синтетический абзац.\n\nВторой синтетический абзац.");
   await about.getByLabel("Факты").fill("Красный диплом\nЗанимаюсь онлайн");
   await about.getByLabel("Фото").setInputFiles({ name: "about.png", mimeType: "image/png", buffer: PNG });
@@ -107,7 +107,7 @@ async function fillLanding(page: Page) {
   await price.getByLabel("Удобное время").fill("После школы по Москве и Новосибирску.");
 
   const final = block(page, "Финальный призыв");
-  await final.getByLabel("Заголовок").fill("Первый шаг — просто знакомство");
+  await final.getByLabel("Заголовок", { exact: true }).fill("Первый шаг — просто знакомство");
   await final.getByLabel("Текст").fill("Бесплатно, 45 минут, без обязательств.");
 
   const footer = block(page, "Подвал");
@@ -148,7 +148,7 @@ test("the teacher sees the preview, publishes, and `/` shows the landing and its
   browser,
 }) => {
   await openEditor(page);
-  await expect(block(page, "Первый экран").getByLabel("Заголовок")).toHaveValue(TITLE);
+  await expect(block(page, "Первый экран").getByLabel("Заголовок", { exact: true })).toHaveValue(TITLE);
   await block(page, "Политика обработки данных").getByLabel("Текст политики").fill(POLICY);
   await saveDraft(page);
 
@@ -207,7 +207,7 @@ for (const width of [360, 768, 1280]) {
 
 test("an edit after publishing reaches `/` only with the next «Опубликовать»", async ({ page, browser }) => {
   await openEditor(page);
-  await block(page, "Первый экран").getByLabel("Заголовок").fill(NEW_TITLE);
+  await block(page, "Первый экран").getByLabel("Заголовок", { exact: true }).fill(NEW_TITLE);
   await saveDraft(page);
 
   const before = await openAsParent(browser);
