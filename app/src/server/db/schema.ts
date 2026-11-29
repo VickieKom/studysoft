@@ -23,6 +23,11 @@ export const teacher = pgTable("teacher", {
   // lesson is shown in it. Changed in «Настройки»; the product owner works
   // from Bangkok.
   timeZone: text("time_zone").notNull().default("Asia/Bangkok"),
+  // «Оффер» in «Настройки» (#340): the price of a lesson, the note on fixing
+  // it and the contact parents write to, set once and put into each offer.
+  offerPrice: bigint("offer_price", { mode: "number" }),
+  offerPriceNote: text("offer_price_note"),
+  parentContact: text("parent_contact"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -1205,6 +1210,10 @@ export const clientRequest = pgTable(
     source: text("source").notNull(),
     requestedOn: date("requested_on").notNull(),
     stage: text("stage").notNull().default("request"),
+    // The furthest of «Заявка» … «Стал учеником» the request has reached
+    // (#341): «Отказ» leaves it, so a request declined after its offer still
+    // counts at the intro and the offer in «Метрики».
+    furthestStage: text("furthest_stage").notNull().default("request"),
     declineReason: text("decline_reason"),
     declineComment: text("decline_comment"),
     // The child's hidden card (#338), made by the first «Записать на
@@ -1267,6 +1276,37 @@ export const homeworkSurvey = pgTable(
     index("homework_survey_student_id_idx").on(t.studentId),
   ],
 );
+
+/**
+ * The offer on a request (#340): what the teacher noticed, the level, the
+ * plan, the price with its note and the slots she proposes, written by hand.
+ * Its status: `draft` until the link or the text is copied, then `sent`,
+ * then `accepted` or `declined` as she sets it. The parent's link to it is
+ * derived like the student's and parent's links (#19): HMAC(LINK_KEY,
+ * request ‖ generation), only its hash kept; closed by «Отказ» and by «Стал
+ * учеником», reissued by the next copy. Erased with the request's personal
+ * data by «Удалить заявку».
+ */
+export const clientRequestOffer = pgTable("client_request_offer", {
+  requestId: uuid("request_id")
+    .primaryKey()
+    .references(() => clientRequest.id, { onDelete: "cascade" }),
+  teacherId: uuid("teacher_id")
+    .notNull()
+    .references(() => teacher.id),
+  noticed: text("noticed"),
+  level: text("level"),
+  plan: text("plan"),
+  price: bigint("price", { mode: "number" }),
+  priceNote: text("price_note"),
+  slots: jsonb("slots").notNull(),
+  status: text("status").notNull().default("draft"),
+  linkGeneration: bigint("link_generation", { mode: "number" }).notNull().default(1),
+  linkTokenHash: text("link_token_hash").unique(),
+  linkRevokedAt: timestamp("link_revoked_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 /** «Бриф вводного» in «Настройки» (#339): the teacher's questions; none saved means the platform's starting set. */
 export const introBriefTemplate = pgTable("intro_brief_template", {

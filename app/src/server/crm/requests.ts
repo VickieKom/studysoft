@@ -10,7 +10,7 @@
 // "intro" on it, so the schedule, the prep and the stage work as they are.
 // The request follows its intro lessons: one held — «Вводный проведён»;
 // else one scheduled — «Вводный записан»; else «Заявка». Booked from «Заявка» only, one at a time.
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { DeclineReason, RequestSource, RequestStage } from "../../domain/requests";
 import { zonedMoment } from "../../domain/schedule";
@@ -20,6 +20,7 @@ import type { Database } from "../db/client";
 import {
   clientRequest,
   clientRequestBrief,
+  clientRequestOffer,
   draftOrigin,
   gameAccess,
   gameResult,
@@ -36,6 +37,8 @@ import {
   videoAnswer,
   vocabularyWord,
 } from "../db/schema";
+import { closeOfferLink } from "./offers";
+import { reach } from "./request-stage";
 
 export type NewRequest = {
   firstName: string;
@@ -92,8 +95,10 @@ export async function listRequests(database: Database, teacherId: string): Promi
 
 /**
  * Moves a request to a stage, any one, forward or back. «Отказ» takes its
- * reason and comment; any other stage clears them. False when there is no
- * such request of this teacher, a deleted one included.
+ * reason and comment and closes the offer's link (#340); any other stage
+ * clears them. A request that «Стал учеником» stays there: its card is made.
+ * False when there is no such request of this teacher, a deleted one or one
+ * that became a student included.
  */
 export async function moveRequest(
   database: Database,
@@ -102,12 +107,16 @@ export async function moveRequest(
   move: { stage: Exclude<RequestStage, "declined"> } | { stage: "declined"; reason: DeclineReason; comment: string | null },
 ): Promise<boolean> {
   const declined = move.stage === "declined" ? { declineReason: move.reason, declineComment: move.comment } : { declineReason: null, declineComment: null };
-  const rows = await database
-    .update(clientRequest)
-    .set({ stage: move.stage, ...declined, updatedAt: new Date() })
-    .where(live(teacherId, id))
-    .returning({ id: clientRequest.id });
-  return rows.length > 0;
+  return database.transaction(async (tx) => {
+    const rows = await tx
+      .update(clientRequest)
+      .set({ stage: move.stage, furthestStage: reach(sql`${move.stage}::text`), ...declined, updatedAt: new Date() })
+      .where(and(live(teacherId, id), ne(clientRequest.stage, "became_student")))
+      .returning({ id: clientRequest.id });
+    if (rows.length === 0) return false;
+    if (move.stage === "declined") await closeOfferLink(tx, teacherId, id);
+    return true;
+  });
 }
 
 /**
@@ -121,13 +130,15 @@ export async function deleteRequest(database: Database, teacherId: string, id: s
       .update(clientRequest)
       .set({ firstName: null, age: null, schoolYear: null, contact: null, declineComment: null, introNotes: null, deletedAt: new Date(), updatedAt: new Date() })
       .where(live(teacherId, id))
-      .returning({ id: clientRequest.id, studentId: clientRequest.studentId });
+      .returning({ id: clientRequest.id, studentId: clientRequest.studentId, stage: clientRequest.stage });
     const [erased] = rows;
     if (!erased) return false;
-    // The hidden card carries the child's name and all the intro left (#338): it goes too.
-    if (erased.studentId) await eraseCard(tx, teacherId, erased.studentId);
-    // The brief is the family's own words (#339): it goes with the rest.
+    // The hidden card carries the child's name and all the intro left (#338): it goes too —
+    // unless the child «Стал учеником» (#340): then it is the student's card, and it stays.
+    if (erased.studentId && erased.stage !== "became_student") await eraseCard(tx, teacherId, erased.studentId);
+    // The brief is the family's own words (#339): it goes with the rest, and so does the offer (#340).
     await tx.delete(clientRequestBrief).where(eq(clientRequestBrief.requestId, id));
+    await tx.delete(clientRequestOffer).where(eq(clientRequestOffer.requestId, id));
     return true;
   });
 }
@@ -227,7 +238,7 @@ export async function bookIntro(
     });
     await tx
       .update(clientRequest)
-      .set({ studentId, stage: "intro_booked", declineReason: null, declineComment: null, updatedAt: new Date() })
+      .set({ studentId, stage: "intro_booked", furthestStage: reach(sql`'intro_booked'`), declineReason: null, declineComment: null, updatedAt: new Date() })
       .where(live(teacherId, id));
     return "booked" as const;
   });
@@ -239,6 +250,10 @@ const INTRO_STAGES: RequestStage[] = ["request", "intro_booked", "intro_held"];
 /** Whether the request's card has an intro lesson of this status. */
 const hasIntro = (teacherId: string, status: "held" | "scheduled") =>
   sql`EXISTS (SELECT 1 FROM ${lesson} AS intro WHERE intro.student_id = ${clientRequest.studentId} AND intro.teacher_id = ${teacherId} AND intro.kind = 'intro' AND intro.status = ${status})`;
+
+/** The stage its intro lessons give a request: one held, else one scheduled, else «Заявка». */
+const followed = (teacherId: string) =>
+  sql`CASE WHEN ${hasIntro(teacherId, "held")} THEN 'intro_held' WHEN ${hasIntro(teacherId, "scheduled")} THEN 'intro_booked' ELSE 'request' END`;
 
 /**
  * After an intro lesson is marked, cancelled, put back or finished (#338),
@@ -253,7 +268,8 @@ export async function followIntroLesson(database: Pick<Database, "update">, teac
   await database
     .update(clientRequest)
     .set({
-      stage: sql`CASE WHEN ${hasIntro(teacherId, "held")} THEN 'intro_held' WHEN ${hasIntro(teacherId, "scheduled")} THEN 'intro_booked' ELSE 'request' END`,
+      stage: followed(teacherId),
+      furthestStage: reach(followed(teacherId)),
       updatedAt: new Date(),
     })
     .from(lesson)
