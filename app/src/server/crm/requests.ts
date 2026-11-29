@@ -38,6 +38,7 @@ import {
   vocabularyWord,
 } from "../db/schema";
 import { closeOfferLink } from "./offers";
+import { reach } from "./request-stage";
 
 export type NewRequest = {
   firstName: string;
@@ -109,7 +110,7 @@ export async function moveRequest(
   return database.transaction(async (tx) => {
     const rows = await tx
       .update(clientRequest)
-      .set({ stage: move.stage, ...declined, updatedAt: new Date() })
+      .set({ stage: move.stage, furthestStage: reach(sql`${move.stage}::text`), ...declined, updatedAt: new Date() })
       .where(and(live(teacherId, id), ne(clientRequest.stage, "became_student")))
       .returning({ id: clientRequest.id });
     if (rows.length === 0) return false;
@@ -237,7 +238,7 @@ export async function bookIntro(
     });
     await tx
       .update(clientRequest)
-      .set({ studentId, stage: "intro_booked", declineReason: null, declineComment: null, updatedAt: new Date() })
+      .set({ studentId, stage: "intro_booked", furthestStage: reach(sql`'intro_booked'`), declineReason: null, declineComment: null, updatedAt: new Date() })
       .where(live(teacherId, id));
     return "booked" as const;
   });
@@ -249,6 +250,10 @@ const INTRO_STAGES: RequestStage[] = ["request", "intro_booked", "intro_held"];
 /** Whether the request's card has an intro lesson of this status. */
 const hasIntro = (teacherId: string, status: "held" | "scheduled") =>
   sql`EXISTS (SELECT 1 FROM ${lesson} AS intro WHERE intro.student_id = ${clientRequest.studentId} AND intro.teacher_id = ${teacherId} AND intro.kind = 'intro' AND intro.status = ${status})`;
+
+/** The stage its intro lessons give a request: one held, else one scheduled, else «Заявка». */
+const followed = (teacherId: string) =>
+  sql`CASE WHEN ${hasIntro(teacherId, "held")} THEN 'intro_held' WHEN ${hasIntro(teacherId, "scheduled")} THEN 'intro_booked' ELSE 'request' END`;
 
 /**
  * After an intro lesson is marked, cancelled, put back or finished (#338),
@@ -263,7 +268,8 @@ export async function followIntroLesson(database: Pick<Database, "update">, teac
   await database
     .update(clientRequest)
     .set({
-      stage: sql`CASE WHEN ${hasIntro(teacherId, "held")} THEN 'intro_held' WHEN ${hasIntro(teacherId, "scheduled")} THEN 'intro_booked' ELSE 'request' END`,
+      stage: followed(teacherId),
+      furthestStage: reach(followed(teacherId)),
       updatedAt: new Date(),
     })
     .from(lesson)

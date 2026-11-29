@@ -1209,6 +1209,10 @@ export const clientRequest = pgTable(
     source: text("source").notNull(),
     requestedOn: date("requested_on").notNull(),
     stage: text("stage").notNull().default("request"),
+    // The furthest of «Заявка» … «Стал учеником» the request has reached
+    // (#341): «Отказ» leaves it, so a request declined after its offer still
+    // counts at the intro and the offer in «Метрики».
+    furthestStage: text("furthest_stage").notNull().default("request"),
     declineReason: text("decline_reason"),
     declineComment: text("decline_comment"),
     // The child's hidden card (#338), made by the first «Записать на

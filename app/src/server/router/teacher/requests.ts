@@ -16,6 +16,8 @@ import {
   REQUEST_STAGES,
 } from "../../../domain/requests";
 import { offerContentSchema } from "../../../domain/offer";
+import { FUNNEL_STEPS } from "../../../domain/funnel-metrics";
+import { requestMetrics } from "../../crm/metrics";
 import { becomeStudent, offerSettings, requestOffer, saveOffer, saveOfferSettings, sendOffer, setOfferStatus } from "../../crm/offers";
 import { teacherTimeZone } from "../../access/settings";
 import { briefTemplate, requestBrief, saveBriefTemplate, saveRequestBrief } from "../../crm/brief";
@@ -69,6 +71,8 @@ const offer = z
 const offerSettingsOutput = z.object({ price: z.number().int().nullable(), priceNote: z.string().nullable(), parentContact: z.string().nullable() }).strict();
 /** Refused after «Отказ» or «Стал учеником». */
 const closed = () => new TRPCError({ code: "CONFLICT", message: "Заявка закрыта: после отказа или «Стал учеником» оффер не меняется" });
+
+const stepCount = z.object({ step: z.enum(FUNNEL_STEPS), count: z.number().int(), conversion: z.number().int().nullable() }).strict();
 
 /** «Итог вводного»: the notes, at most this long. */
 const MAX_INTRO_NOTES_LENGTH = 5_000;
@@ -285,6 +289,21 @@ export const requestsRouter = router({
       if (result === "done") throw new TRPCError({ code: "CONFLICT", message: "Ребёнок уже стал учеником" });
       return result;
     }),
+
+  /** «Метрики» (#341) for a period of request dates, both ends included; payments made in the same period. */
+  metrics: teacherProcedure
+    .input(z.object({ from: z.iso.date(), to: z.iso.date() }).refine((p) => p.from <= p.to, { message: "«С» не позже «По»" }))
+    .output(
+      z
+        .object({
+          funnel: z.array(stepCount),
+          bySource: z.array(z.object({ source: z.enum(REQUEST_SOURCES), funnel: z.array(stepCount) }).strict()),
+          declines: z.array(z.object({ reason: z.enum(DECLINE_REASONS), count: z.number().int() }).strict()),
+          payments: z.array(z.object({ source: z.enum(REQUEST_SOURCES).nullable(), currency: z.string(), amountMinor: z.number().int() }).strict()),
+        })
+        .strict(),
+    )
+    .query(({ ctx, input }) => requestMetrics(ctx.db, ctx.teacherId, input)),
 
   /** «Удалить заявку»: everything personal is erased; an anonymous count stays for the metrics. */
   remove: teacherProcedure

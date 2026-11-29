@@ -21,6 +21,7 @@ import { teacherTimeZone } from "../access/settings";
 import type { Database } from "../db/client";
 import { clientRequest, clientRequestOffer, contact, lesson, note, student, teacher } from "../db/schema";
 import { requestBrief } from "./brief";
+import { reach } from "./request-stage";
 
 type Tx = Pick<Database, "select" | "insert" | "update" | "delete">;
 
@@ -142,7 +143,10 @@ export async function sendOffer(
       })
       .where(eq(clientRequestOffer.requestId, requestId));
     if (BEFORE_OFFER.includes(request.stage)) {
-      await tx.update(clientRequest).set({ stage: "offer_sent", updatedAt: new Date() }).where(live(teacherId, requestId));
+      await tx
+        .update(clientRequest)
+        .set({ stage: "offer_sent", furthestStage: reach(sql`'offer_sent'`), updatedAt: new Date() })
+        .where(live(teacherId, requestId));
     }
     const url = offerUrl(token);
     return { url, text: offerText(request.firstName, { ...offer, level: offer.level as Level | null, slots: offer.slots as string[] }, url) };
@@ -284,7 +288,7 @@ export async function becomeStudent(database: Database, teacherId: string, reque
     await closeOfferLink(tx, teacherId, requestId);
     await tx
       .update(clientRequest)
-      .set({ stage: "became_student", studentId, declineReason: null, declineComment: null, updatedAt: new Date() })
+      .set({ stage: "became_student", furthestStage: "became_student", studentId, declineReason: null, declineComment: null, updatedAt: new Date() })
       .where(live(teacherId, requestId));
     return { studentId };
   });
