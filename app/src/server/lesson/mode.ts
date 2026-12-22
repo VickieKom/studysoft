@@ -140,8 +140,10 @@ async function keptOrInitial(db: Database, lessonId: string, plan: LessonPlan, r
     .from(lessonState)
     .where(eq(lessonState.lessonId, lessonId));
   const parsed = row ? lessonStateSchema.safeParse(row.state) : null;
+  // A track taken off the set since (#460) is no longer playing: kept, it would have every later save refused.
+  const track = parsed?.data?.track && resources.tracks.some((t) => t.name === parsed.data.track!.name) ? parsed.data.track : null;
   const kept: KeptState = parsed?.success
-    ? { revision: row!.revision, state: parsed.data }
+    ? { revision: row!.revision, state: { ...parsed.data, track } }
     : { revision: 0, state: initialState(plan, resources.lessons, resources.books, new Date()) };
   return { kept, note: row?.note ?? "" };
 }

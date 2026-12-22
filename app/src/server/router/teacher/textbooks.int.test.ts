@@ -413,6 +413,114 @@ describe("textbook sets", () => {
     expect(await db().select().from(textbookPage).where(eq(textbookPage.fileId, book))).toEqual([]);
   });
 
+  const lessonWith = (title: string, tracks: string[]) => ({ title, pages: { students_book: { from: 1, to: 1 } }, tracks, words: ["kite"] });
+  const newTrack = async (headers = teacherHeaders) => (await upload(headers, "track", mp3())).body!.file!;
+  const trackNames = async (id: string) => (await teacher.teacher.textbooks.get({ id })).tracks.map((t) => t.name);
+
+  it("take tracks added later, in order by name; a name they have adds nothing; only audio of this teacher, once (#460)", async () => {
+    const id = await newTextbook("Tracks later");
+    const add = (name: string, file: string) => teacher.teacher.textbooks.addTrack({ textbookId: id, name, file });
+    expect(await add("1-10", await newTrack())).toEqual({ added: true });
+    const file = await newTrack();
+    expect(await add("1-03", file)).toEqual({ added: true });
+    expect(await add("1-01", await newTrack())).toEqual({ added: false });
+    expect(await trackNames(id)).toEqual(["1-01", "1-02", "1-03", "1-10"]);
+
+    await expect(add("1-04", file)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(add("1-04", (await upload(teacherHeaders, "book", pdf(1))).body!.file!)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(add("1-04", await newTrack(otherHeaders))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const other = createServerCaller(otherHeaders).teacher.textbooks;
+    await expect(other.addTrack({ textbookId: id, name: "1-04", file: await newTrack(otherHeaders) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const [track] = (await teacher.teacher.textbooks.get({ id })).tracks;
+    await expect(other.removeTrack({ textbookId: id, trackId: track!.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await trackNames(id)).toEqual(["1-01", "1-02", "1-03", "1-10"]);
+  });
+
+  it("refuse a track past 300 or past 500 MB together (#460)", async () => {
+    const id = await newTextbook("Track limits");
+    const file = await newTrack();
+    const [first] = await db().select({ blobId: textbookFile.blobId }).from(textbookFile).where(and(eq(textbookFile.textbookId, id), eq(textbookFile.name, "1-01")));
+    const [{ size }] = (await db().select({ size: blob.size }).from(blob).where(eq(blob.id, first!.blobId))) as [{ size: number }];
+    await db().update(blob).set({ size: 500 * 1024 * 1024 }).where(eq(blob.id, first!.blobId));
+    await expect(teacher.teacher.textbooks.addTrack({ textbookId: id, name: "big", file })).rejects.toMatchObject({ message: "Треки вместе больше 500 МБ" });
+    await db().update(blob).set({ size }).where(eq(blob.id, first!.blobId));
+    await db()
+      .insert(textbookFile)
+      .values(Array.from({ length: 298 }, (_, i) => ({ textbookId: id, kind: "track", name: `2-${i}`, blobId: first!.blobId, position: i + 2 })));
+    await expect(teacher.teacher.textbooks.addTrack({ textbookId: id, name: "one more", file })).rejects.toMatchObject({ message: "Не больше 300 треков" });
+  });
+
+  it("lose a track taken off together with its name in the structure and the draft, unless another track has the name (#460)", async () => {
+    const id = await newTextbook("Track taken off");
+    await rendered(id);
+    const { revision } = await teacher.teacher.textbooks.structure({ id });
+    const structure = { units: [{ title: "Unit 1", lessons: [lessonWith("1.1", ["1-01", "1-02"])] }] };
+    await teacher.teacher.textbooks.saveStructure({ id, structure, revision, confirm: true });
+    const confirmed = await teacher.teacher.textbooks.structure({ id });
+    await teacher.teacher.textbooks.saveStructure({ id, structure: { units: [{ title: "Unit 1", lessons: [lessonWith("1.1", ["1-02"])] }] }, revision: confirmed.revision, confirm: false });
+
+    const [one, two] = (await teacher.teacher.textbooks.get({ id })).tracks;
+    await db().insert(textbookFile).values({ textbookId: id, kind: "track", name: "1-01", blobId: (await newTrack())!, position: 9 });
+    await teacher.teacher.textbooks.removeTrack({ textbookId: id, trackId: one!.id });
+    expect((await teacher.teacher.textbooks.structure({ id })).structure!.units[0]!.lessons[0]!.tracks).toEqual(["1-01", "1-02"]);
+
+    await teacher.teacher.textbooks.removeTrack({ textbookId: id, trackId: two!.id });
+    const after = await teacher.teacher.textbooks.structure({ id });
+    const lesson = confirmed.structure!.units[0]!.lessons[0]!;
+    expect(after.structure).toEqual({ units: [{ ...confirmed.structure!.units[0]!, lessons: [{ ...lesson, tracks: ["1-01"] }] }] });
+    expect(after.draft!.units[0]!.lessons[0]!.tracks).toEqual([]);
+    expect(after.problems).toEqual([]);
+    expect((await fetchFile(teacherHeaders, two!.id, null)).status).toBe(404);
+    await expect(teacher.teacher.textbooks.removeTrack({ textbookId: id, trackId: two!.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const [book] = (await teacher.teacher.textbooks.get({ id })).books;
+    await expect(teacher.teacher.textbooks.removeTrack({ textbookId: id, trackId: book!.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  /** Runs `change` holding the set's row, starts `act` meanwhile, and answers what `act` gave once the row was free. */
+  async function whileHeld<T>(id: string, change: (tx: Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]) => Promise<unknown>, act: () => Promise<T>) {
+    let locked!: () => void;
+    let release!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holding = db().transaction(async (tx) => {
+      await tx.select({ id: textbook.id }).from(textbook).where(eq(textbook.id, id)).for("update");
+      locked();
+      await released;
+      await change(tx);
+    });
+    await isLocked;
+    const acting = act();
+    expect(await Promise.race([acting, new Promise((resolve) => setTimeout(() => resolve("waiting"), 1000))])).toBe("waiting");
+    release();
+    await holding;
+    return acting;
+  }
+
+  it("add a name once when two additions meet: the second waits for the set, then finds it there (#460)", async () => {
+    const id = await newTextbook("Two tracks at once");
+    const [first, second] = [await newTrack(), await newTrack()];
+    const added = await whileHeld(
+      id,
+      (tx) => tx.insert(textbookFile).values({ textbookId: id, kind: "track", name: "1-03", blobId: first, position: 2 }),
+      () => teacher.teacher.textbooks.addTrack({ textbookId: id, name: "1-03", file: second }),
+    );
+    expect(added).toEqual({ added: false });
+    expect(await trackNames(id)).toEqual(["1-01", "1-02", "1-03"]);
+  });
+
+  it("take a track off the structure saved while its removal waited, not off the one before (#460)", async () => {
+    const id = await newTextbook("Removal meets a save");
+    const [one] = (await teacher.teacher.textbooks.get({ id })).tracks;
+    const saved = { units: [{ id: crypto.randomUUID(), title: "Unit 1", lessons: [{ id: crypto.randomUUID(), ...lessonWith("1.1", ["1-01", "1-02"]) }] }] };
+    await whileHeld(
+      id,
+      (tx) => tx.update(textbook).set({ structure: saved }).where(eq(textbook.id, id)),
+      () => teacher.teacher.textbooks.removeTrack({ textbookId: id, trackId: one!.id }),
+    );
+    const { structure } = await teacher.teacher.textbooks.structure({ id });
+    expect(structure!.units[0]!.lessons[0]).toMatchObject({ title: "1.1", tracks: ["1-02"] });
+  });
+
   it("keep their files through the cleanup, however old", async () => {
     const id = await newTextbook("Kept set");
     await rendered(id);

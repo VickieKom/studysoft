@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 import { TextbookStructureEditor } from "@/components/textbook-structure-editor";
 import { TextbookTaskBank } from "@/components/textbook-task-bank";
+import { TextbookTracks } from "@/components/textbook-tracks";
 import { TextbookAddTeachersBook, TextbookRetry, TextbookTeachersBookActions } from "@/components/textbook-upload-form";
 import { BOOK_LABELS, RENDER_LABELS } from "@/domain/textbook";
 import { isNotFound } from "@/server/router";
@@ -13,11 +15,24 @@ type Props = { params: Promise<{ id: string }> };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** A book's pages, too many to show at once (#460): folded until the teacher opens them. */
+function Pages({ children }: { children: ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="cursor-pointer text-small text-green-600 hover:text-green-700">
+        <span className="group-open:hidden">Показать страницы</span>
+        <span className="hidden group-open:inline">Скрыть страницы</span>
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  );
+}
+
 /**
- * One textbook set (#156): its units and lessons (#150), the task bank lesson
- * by lesson (#224), each book's rendering status, then its pages, and the
- * tracks, which play. The pages and the tracks are served to this teacher
- * only, after a permission check.
+ * One textbook set (#156): its «Файлы» (#460) — each book with its rendering
+ * status and pages, the tracks, which play, and the videos — then its units
+ * and lessons (#150) and the task bank lesson by lesson (#224). The pages and
+ * the tracks are served to this teacher only, after a permission check.
  */
 export default async function TextbookPage({ params }: Props) {
   const { id } = await params;
@@ -48,6 +63,67 @@ export default async function TextbookPage({ params }: Props) {
         <h1 className="text-h1 font-bold">{textbook.title}</h1>
         <p className="text-text-secondary">{textbook.level}</p>
       </header>
+
+      <section aria-label="Файлы" className="flex flex-col gap-6 rounded-card border border-border p-4">
+        <h2 className="text-h3 font-semibold">Файлы</h2>
+        {textbook.books.map((book) => (
+          <section key={book.id} aria-label={BOOK_LABELS[book.kind]} className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="font-semibold">{BOOK_LABELS[book.kind]}</h3>
+              <span className="text-small text-text-secondary">{RENDER_LABELS[book.status]}</span>
+              {book.status === "done" && <span className="text-small text-text-secondary">{book.pageCount} стр.</span>}
+              {book.status === "failed" && <TextbookRetry fileId={book.id} />}
+            </div>
+            {book.kind === "teachers_book" && <TextbookTeachersBookActions textbookId={textbook.id} />}
+            {book.status === "rendering" && <p className="text-small text-text-secondary">Страницы появятся, когда книга будет готова</p>}
+            {book.status === "done" && (
+              <Pages>
+                <ol className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  {Array.from({ length: book.pageCount }, (_, i) => (
+                    <li key={i} className="flex flex-col items-center gap-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- served with a permission check, not by the image optimizer */}
+                      <img
+                        src={`/api/files/textbooks/${book.id}/pages/${i + 1}`}
+                        alt={`Страница ${i + 1}`}
+                        loading="lazy"
+                        className="w-full rounded-control border border-border"
+                      />
+                      <span className="text-caption text-text-muted">{i + 1}</span>
+                    </li>
+                  ))}
+                </ol>
+              </Pages>
+            )}
+          </section>
+        ))}
+
+        {!textbook.books.some((b) => b.kind === "teachers_book") && (
+          <section aria-label="Добавить Teacher's Book" className="flex flex-col gap-3 rounded-card border border-border p-4">
+            <h3 className="font-semibold">{BOOK_LABELS.teachers_book}</h3>
+            <TextbookAddTeachersBook textbookId={textbook.id} />
+          </section>
+        )}
+
+        <TextbookTracks textbookId={textbook.id} tracks={textbook.tracks} structures={[structure.structure, structure.draft]} />
+
+        {textbook.videos.length > 0 && (
+          <section aria-label="Видео учебника" className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="font-semibold">Видео</h3>
+              <span className="text-small text-text-secondary">{textbook.videos.length}</span>
+            </div>
+            <ul aria-label="Видео" className="flex flex-col gap-3">
+              {textbook.videos.map((video) => (
+                <li key={video.id} className="flex flex-col gap-2">
+                  <span className="font-semibold">{video.name}</span>
+                  {/* biome-ignore lint/a11y/useMediaCaption: a textbook's video comes without captions */}
+                  <video controls playsInline preload="metadata" src={`/api/files/textbooks/${video.id}`} className="w-full max-w-xl rounded-card border border-border bg-black" />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </section>
 
       <section aria-label="Структура" className="flex flex-col gap-3 rounded-card border border-border p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -104,69 +180,6 @@ export default async function TextbookPage({ params }: Props) {
       </section>
 
       <TextbookTaskBank textbookId={textbook.id} lessons={bank} />
-
-      {textbook.books.map((book) => (
-        <section key={book.id} aria-label={BOOK_LABELS[book.kind]} className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-h3 font-semibold">{BOOK_LABELS[book.kind]}</h2>
-            <span className="text-small text-text-secondary">{RENDER_LABELS[book.status]}</span>
-            {book.status === "failed" && <TextbookRetry fileId={book.id} />}
-          </div>
-          {book.kind === "teachers_book" && <TextbookTeachersBookActions textbookId={textbook.id} />}
-          {book.status === "rendering" && <p className="text-small text-text-secondary">Страницы появятся, когда книга будет готова</p>}
-          {book.status === "done" && (
-            <ol className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              {Array.from({ length: book.pageCount }, (_, i) => (
-                <li key={i} className="flex flex-col items-center gap-1">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- served with a permission check, not by the image optimizer */}
-                  <img
-                    src={`/api/files/textbooks/${book.id}/pages/${i + 1}`}
-                    alt={`Страница ${i + 1}`}
-                    loading="lazy"
-                    className="w-full rounded-control border border-border"
-                  />
-                  <span className="text-caption text-text-muted">{i + 1}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      ))}
-
-      {!textbook.books.some((b) => b.kind === "teachers_book") && (
-        <section aria-label="Добавить Teacher's Book" className="flex flex-col gap-3 rounded-card border border-border p-4">
-          <h2 className="text-h3 font-semibold">{BOOK_LABELS.teachers_book}</h2>
-          <TextbookAddTeachersBook textbookId={textbook.id} />
-        </section>
-      )}
-
-      {textbook.tracks.length > 0 && (
-        <section aria-label="Треки по порядку" className="flex flex-col gap-3">
-          <h2 className="text-h3 font-semibold">Треки</h2>
-          <ul aria-label="Треки" className="flex flex-col gap-2">
-            {textbook.tracks.map((track) => (
-              <li key={track.id} className="flex flex-wrap items-center gap-3">
-                <span className="min-w-16 font-semibold">{track.name}</span>
-                <audio controls preload="metadata" src={`/api/files/textbooks/${track.id}`} className="w-full max-w-md" />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {textbook.videos.length > 0 && (
-        <section aria-label="Видео учебника" className="flex flex-col gap-3">
-          <h2 className="text-h3 font-semibold">Видео</h2>
-          <ul aria-label="Видео" className="flex flex-col gap-3">
-            {textbook.videos.map((video) => (
-              <li key={video.id} className="flex flex-col gap-2">
-                <span className="font-semibold">{video.name}</span>
-                {/* biome-ignore lint/a11y/useMediaCaption: a textbook's video comes without captions */}
-                <video controls playsInline preload="metadata" src={`/api/files/textbooks/${video.id}`} className="w-full max-w-xl rounded-card border border-border bg-black" />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </main>
   );
 }

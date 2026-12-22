@@ -1,7 +1,9 @@
 import { TRPCError } from "@trpc/server";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { LessonState } from "../../../domain/lesson-state";
-import { closeDb } from "../../db/client";
+import { closeDb, db } from "../../db/client";
+import { textbookFile } from "../../db/schema";
 import { env } from "../../env";
 import { mp3, pdf } from "../../testing/files";
 import { seedTeachers, signedInHeaders } from "../../testing/requests";
@@ -148,6 +150,24 @@ describe("lesson mode", () => {
     expect(stage.kept.state).toEqual(onPage5);
     // Opening again does not start the lesson over.
     expect((await teacher.teacher.lessonMode.open({ lessonId })).kept).toEqual({ revision: 2, state: onPage5 });
+  });
+
+  it("stops a kept track that was taken off the textbook, so the next save goes through (#460)", async () => {
+    const lessonId = await plannedLesson("Трек убран");
+    const { kept, resources } = await teacher.teacher.lessonMode.open({ lessonId });
+    const playing: LessonState = { ...kept.state, track: { name: "1-02", playing: true, run: 1 } };
+    await teacher.teacher.lessonMode.saveState({ lessonId, revision: 1, state: playing });
+    const fileId = resources.tracks[0]!.url.split("/").at(-1)!;
+    const [row] = await db().select().from(textbookFile).where(eq(textbookFile.id, fileId));
+    await db().delete(textbookFile).where(eq(textbookFile.id, fileId));
+    try {
+      const opened = (await teacher.teacher.lessonMode.open({ lessonId })).kept;
+      expect(opened).toEqual({ revision: 1, state: { ...playing, track: null } });
+      expect(await teacher.teacher.lessonMode.saveState({ lessonId, revision: 2, state: opened.state })).toEqual({ saved: true });
+    } finally {
+      // The other tests of this file use the same textbook.
+      await db().insert(textbookFile).values(row!);
+    }
   });
 
   it("refuses a state with a lesson, a material or a track the lesson cannot show", async () => {
