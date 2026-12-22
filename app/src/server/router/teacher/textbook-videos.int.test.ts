@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LINK_SESSION_COOKIES } from "../../access/links";
 import { closeDb, db } from "../../db/client";
-import { lesson as lessonTable } from "../../db/schema";
+import { lesson as lessonTable, lessonPlan, lessonState, textbook, textbookVideoAccess } from "../../db/schema";
 import { openTextbookVideos } from "../../library/textbook-videos";
 import { env } from "../../env";
 import { pdf } from "../../testing/files";
@@ -17,9 +17,11 @@ import { createServerCaller, handleRouterRequest, handleTextbookFileRequest, han
 // cancelling it — and answers them as under a library video (#327); the
 // lesson stage reviews the answers (#328). Only tasks fit for a video are
 // offered, and a bank changed after the pick is refused. Nobody else gets
-// its file. The video's bytes, the book and the tasks are synthetic.
+// its file. Added to a set and taken off it later (#462): refused while a
+// lesson still to hold has it, else closed to the students, their answers
+// kept. The video's bytes, the book and the tasks are synthetic.
 
-const [teacherA] = seedTeachers as [(typeof seedTeachers)[number]];
+const [teacherA, teacherB] = seedTeachers as [(typeof seedTeachers)[number], (typeof seedTeachers)[number]];
 let teacherHeaders: Headers;
 let teacher: ReturnType<typeof createServerCaller>;
 let assistant: ReturnType<typeof createServerCaller>;
@@ -279,5 +281,151 @@ describe("a textbook's videos", () => {
       code: "BAD_REQUEST",
       message: expect.stringContaining("видео «1-2-clp» нет в учебнике"),
     });
+  });
+});
+
+describe("adding a video to a set and taking it off (#462)", () => {
+  const videoBytes = () => new Uint8Array(Buffer.concat([MP4_HEAD, Buffer.alloc(2000)]));
+  const names = async () => (await teacher.teacher.textbooks.get({ id: textbookId })).videos.map((v) => v.name);
+  const take = (videoId: string) => teacher.teacher.textbooks.removeVideo({ textbookId, videoId });
+  const send = async (name: string) => teacher.teacher.textbooks.addVideo({ textbookId, name, file: (await upload("video", videoBytes())).body.file! });
+
+  /** Adds a video to the set and marks it on 1.2; its file id. */
+  async function newVideo(name: string): Promise<string> {
+    expect(await send(name)).toEqual({ added: true });
+    const { structure, revision } = await teacher.teacher.textbooks.structure({ id: textbookId });
+    const marked = { units: structure!.units.map((u) => ({ ...u, lessons: u.lessons.map((l, i) => (i === 1 ? { ...l, videos: [...(l.videos ?? []), name] } : l)) })) };
+    await teacher.teacher.textbooks.saveStructure({ id: textbookId, structure: marked, revision, confirm: true });
+    return (await teacher.teacher.textbooks.get({ id: textbookId })).videos.find((v) => v.name === name)!.id;
+  }
+  const lessonNames = async () => (await teacher.teacher.textbooks.structure({ id: textbookId })).structure!.units[0]!.lessons[1]!.videos;
+
+  /** What a refused call says. */
+  async function refusalOf(call: Promise<unknown>): Promise<string> {
+    const error = await call.then(
+      () => new Error("not refused"),
+      (e: { code?: string; message: string }) => (e.code === "BAD_REQUEST" ? e : new Error(`${e.code}: ${e.message}`)),
+    );
+    return error.message;
+  }
+
+  /** Runs `change` in a transaction, starts `act` before it commits, and answers what `act` gave after. */
+  async function whileOpen<T>(change: (tx: Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]) => Promise<unknown>, act: () => Promise<T>): Promise<T> {
+    let changed!: () => void;
+    let release!: () => void;
+    const isChanged = new Promise<void>((resolve) => (changed = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holding = db().transaction(async (tx) => {
+      await change(tx);
+      changed();
+      await released;
+    });
+    await isChanged;
+    const acting = act();
+    const first = await Promise.race([acting.catch(() => "failed"), new Promise((resolve) => setTimeout(() => resolve("waiting"), 1000))]);
+    release();
+    await holding;
+    const result = await acting;
+    expect(first).toBe("waiting");
+    return result;
+  }
+
+  it("adds one of each name, a video only, to this teacher's set only", async () => {
+    expect(await send("added-clip")).toEqual({ added: true });
+    expect(await send("added-clip")).toEqual({ added: false });
+    expect(await names()).toEqual(["1-2-clip", "added-clip"]);
+    const book = (await upload("book", new Uint8Array(pdf(1)))).body.file!;
+    expect(await refusalOf(teacher.teacher.textbooks.addVideo({ textbookId, name: "a book", file: book }))).toContain("Файл не найден");
+    const other = createServerCaller(await signedInHeaders(teacherB));
+    const added = (await teacher.teacher.textbooks.get({ id: textbookId })).videos[1]!.id;
+    await expect(other.teacher.textbooks.addVideo({ textbookId, name: "theirs", file: book })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(other.teacher.textbooks.removeVideo({ textbookId, videoId: added })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(take((await teacher.teacher.textbooks.get({ id: textbookId })).books[0]!.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await take(added)).toEqual({ ok: true });
+    expect(await names()).toEqual(["1-2-clip"]);
+  });
+
+  it("is taken off once its lesson is held: closed to the student, off the structure, the answers kept with the lesson", async () => {
+    const fileId = await newVideo("held-clip");
+    const { studentId, lessonId, headers, student } = await studentWithLesson("Убранное видео");
+    await savePlan(lessonId, [videoStage([0, 2], await bankRevision(lessonId), fileId)]);
+    await teacher.teacher.prep.openTextbookVideo({ lessonId, fileId });
+    const { revision } = (await student.student.videos.tasks({ id: fileId }))!;
+    await student.student.videos.submitTasks({
+      id: fileId,
+      revision,
+      answers: [
+        { type: "single_choice", choice: 0 },
+        { type: "single_choice", choice: 0 },
+      ],
+    });
+    expect(await refusalOf(take(fileId))).toMatch(/^Видео «held-clip» стоит в плане урока: Убранное видео, \d+ \S+$/);
+    expect(await fileStatus(headers, fileId)).toBe(200);
+
+    // Held, and still within the hour the video stays open.
+    await db().update(lessonTable).set({ status: "held", startsAt: new Date(Date.now() - 10 * 60_000) }).where(eq(lessonTable.id, lessonId));
+    expect(await fileStatus(headers, fileId)).toBe(200);
+    expect(await take(fileId)).toEqual({ ok: true });
+    expect(await fileStatus(headers, fileId)).toBe(404);
+    expect(await fileStatus(teacherHeaders, fileId)).toBe(404);
+    expect(await student.student.videos.list()).toEqual([]);
+    expect(await db().select().from(textbookVideoAccess).where(eq(textbookVideoAccess.fileId, fileId))).toEqual([]);
+    expect(await lessonNames()).toEqual(["1-2-clip"]);
+
+    const [past] = await teacher.teacher.schedule.history({ studentId });
+    expect(past!.videoAnswers).toEqual([
+      {
+        id: expect.any(String),
+        title: "held-clip",
+        tasks: [
+          { prompt: "The fox jumps.", answer: "True", verdict: true },
+          { prompt: "The fox sleeps.", answer: "True", verdict: false },
+        ],
+      },
+    ]);
+    expect((await assistant.agent.studentContext({ studentId })).recentLessons[0]!.stages).toEqual([{ kind: "textbook_video", title: "held-clip" }]);
+  });
+
+  it("is refused while the assistant's draft has it, or the lesson going on after its plan has dropped it", async () => {
+    const fileId = await newVideo("kept-clip");
+    const { lessonId } = await studentWithLesson("Видео в черновике");
+    const stage = videoStage([0], await bankRevision(lessonId), fileId);
+    await assistant.agent.saveLessonPlan({ lessonId, plan: { stages: [stage] } });
+    expect(await refusalOf(take(fileId))).toContain("Видео в черновике");
+    await db().delete(lessonPlan).where(eq(lessonPlan.lessonId, lessonId));
+
+    await savePlan(lessonId, [stage]);
+    await teacher.teacher.lessonMode.open({ lessonId });
+    await db().delete(lessonPlan).where(eq(lessonPlan.lessonId, lessonId));
+    expect(await refusalOf(take(fileId))).toContain("Видео в черновике");
+    await db().delete(lessonState).where(eq(lessonState.lessonId, lessonId));
+    expect(await take(fileId)).toEqual({ ok: true });
+  });
+
+  it("taken off while a plan with it is saved: the plan waits and is refused; a plan saved first has the video refused", async () => {
+    const fileId = await newVideo("race-clip");
+    const { lessonId } = await studentWithLesson("Гонка видео");
+    const stage = videoStage([0], await bankRevision(lessonId), fileId);
+    const [own] = await db().select({ structure: textbook.structure, teacherId: textbook.teacherId }).from(textbook).where(eq(textbook.id, textbookId));
+    const structure = own!.structure as { units: { lessons: { videos?: string[] }[] }[] };
+    const without = { units: structure.units.map((u) => ({ ...u, lessons: u.lessons.map((l) => ({ ...l, videos: (l.videos ?? []).filter((v) => v !== "race-clip") })) })) };
+
+    const plan = await whileOpen(
+      (tx) => tx.update(textbook).set({ structure: without }).where(eq(textbook.id, textbookId)),
+      () => refusalOf(savePlan(lessonId, [stage])),
+    );
+    expect(plan).toContain("такого видео нет в уроке учебника ученика");
+    await db().update(textbook).set({ structure }).where(eq(textbook.id, textbookId));
+
+    const removal = await whileOpen(
+      async (tx) => {
+        await tx.select({ id: textbook.id }).from(textbook).where(eq(textbook.id, textbookId)).for("share");
+        await tx.insert(lessonPlan).values({ lessonId, teacherId: own!.teacherId, plan: { stages: [stage] } });
+      },
+      () => refusalOf(take(fileId)),
+    );
+    expect(removal).toContain("в плане урока: Гонка видео");
+    await db().delete(lessonPlan).where(eq(lessonPlan.lessonId, lessonId));
+    expect(await take(fileId)).toEqual({ ok: true });
   });
 });

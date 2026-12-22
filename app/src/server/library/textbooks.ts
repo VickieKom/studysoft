@@ -15,7 +15,7 @@ import { BOOK_KINDS, BOOK_LABELS, type BookKind, MAX_TEXTBOOK_VIDEOS, MAX_TRACKS
 import { openBlob, saveBlob } from "../blob/store";
 import type { Database } from "../db/client";
 import { blob, textbook, textbookFile, textbookPage } from "../db/schema";
-import { type TextbookStructure, withoutBook, withoutTrack } from "../../domain/textbook-structure";
+import { type TextbookStructure, withoutBook, withoutTrack, withoutVideo } from "../../domain/textbook-structure";
 
 const run = promisify(execFile);
 
@@ -278,19 +278,29 @@ export async function removeBook(db: Database, teacherId: string, textbookId: st
   });
 }
 
+type MediaKind = "track" | "video";
+
+/** What a set may have of each: the tracks weigh together at most 500 MB, a video at most 200 MB, checked as it is uploaded. */
+const MEDIA = {
+  track: { type: "audio/", most: MAX_TRACKS, many: "треков", bytes: MAX_TRACKS_BYTES, without: withoutTrack },
+  video: { type: "video/", most: MAX_TEXTBOOK_VIDEOS, many: "видео", bytes: Infinity, without: withoutVideo },
+} as const;
+
 /**
- * «Добавить треки» (#460): one track, uploaded first, added to a set of this
- * teacher. The set's row is locked first, so two additions at once cannot
- * pass the limits together or add one name twice. A name the set has is
- * "present" and adds nothing; its uploaded file is left to the cleanup. Null
- * when it is not this teacher's set.
+ * «Добавить треки» (#460) and «Добавить видео» (#462): one file, uploaded
+ * first, added to a set of this teacher. The set's row is locked first, so two
+ * additions at once cannot pass the limits together or add one name twice. A
+ * name the set has is "present" and adds nothing; its uploaded file is left to
+ * the cleanup. Null when it is not this teacher's set.
  */
-export async function addTrack(
+export async function addMedia(
   db: Database,
   teacherId: string,
   textbookId: string,
+  kind: MediaKind,
   input: { name: string; file: string },
 ): Promise<"added" | "present" | { error: string } | null> {
+  const { type, most, many, bytes } = MEDIA[kind];
   return db.transaction(async (tx) => {
     const [own] = await tx
       .select({ id: textbook.id })
@@ -298,56 +308,66 @@ export async function addTrack(
       .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId)))
       .for("update");
     if (!own) return null;
-    const tracks = await tx
+    const files = await tx
       .select({ name: textbookFile.name, position: textbookFile.position, size: blob.size })
       .from(textbookFile)
       .innerJoin(blob, eq(blob.id, textbookFile.blobId))
-      .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, "track")));
-    if (tracks.some((t) => t.name === input.name)) return "present";
-    if (tracks.length >= MAX_TRACKS) return { error: `Не больше ${MAX_TRACKS} треков` };
+      .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, kind)));
+    if (files.some((f) => f.name === input.name)) return "present";
+    if (files.length >= most) return { error: `Не больше ${most} ${many}` };
     const [file] = await tx
       .select({ contentType: blob.contentType, size: blob.size, used: textbookFile.id })
       .from(blob)
       .leftJoin(textbookFile, eq(textbookFile.blobId, blob.id))
       .where(and(eq(blob.id, input.file), eq(blob.teacherId, teacherId)))
       .for("update", { of: blob });
-    if (!file || file.used || !file.contentType.startsWith("audio/")) return { error: "Файл не найден: загрузите его ещё раз" };
-    if (tracks.reduce((sum, t) => sum + Number(t.size), Number(file.size)) > MAX_TRACKS_BYTES) return { error: "Треки вместе больше 500 МБ" };
-    const position = Math.max(-1, ...tracks.map((t) => t.position)) + 1;
-    await tx.insert(textbookFile).values({ textbookId, kind: "track", name: input.name, blobId: input.file, position });
+    if (!file || file.used || !file.contentType.startsWith(type)) return { error: "Файл не найден: загрузите его ещё раз" };
+    if (files.reduce((sum, f) => sum + Number(f.size), Number(file.size)) > bytes) return { error: "Треки вместе больше 500 МБ" };
+    const position = Math.max(-1, ...files.map((f) => f.position)) + 1;
+    await tx.insert(textbookFile).values({ textbookId, kind, name: input.name, blobId: input.file, position });
     return "added";
   });
 }
 
-/**
- * «Убрать» of a track (#460): takes it off the set, and off the lessons of
- * the confirmed structure and the draft at once, as a removed teacher's book
- * is (#417). The lessons keep the name while another track of the set has it.
- * False when it is not a track of this teacher's set.
- */
+/** «Убрать» of a track (#460). False when it is not a track of this teacher's set. */
 export async function removeTrack(db: Database, teacherId: string, textbookId: string, trackId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [own] = await tx
-      .select({ structure: textbook.structure, draft: textbook.structureDraft })
-      .from(textbook)
-      .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId)))
-      .for("update");
-    if (!own) return false;
-    const [removed] = await tx
-      .delete(textbookFile)
-      .where(and(eq(textbookFile.id, trackId), eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, "track")))
-      .returning({ name: textbookFile.name });
-    if (!removed) return false;
-    const [namesake] = await tx
-      .select({ id: textbookFile.id })
-      .from(textbookFile)
-      .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, "track"), eq(textbookFile.name, removed.name)))
-      .limit(1);
-    if (namesake) return true;
-    const strip = (s: unknown) => (s ? withoutTrack(s as TextbookStructure, removed.name) : null);
-    await tx.update(textbook).set({ structure: strip(own.structure), structureDraft: strip(own.draft) }).where(eq(textbook.id, textbookId));
-    return true;
+    const own = await lockedSet(tx, teacherId, textbookId);
+    return own ? dropMedia(tx, own, "track", trackId) : false;
   });
+}
+
+/** This teacher's set, its row locked until the transaction ends, or null. */
+export async function lockedSet(tx: Tx, teacherId: string, textbookId: string) {
+  const [own] = await tx
+    .select({ id: textbook.id, structure: textbook.structure, draft: textbook.structureDraft })
+    .from(textbook)
+    .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId)))
+    .for("update");
+  return own ?? null;
+}
+
+/**
+ * Takes a track or a video off a locked set, and off the lessons of the
+ * confirmed structure and the draft at once, as a removed teacher's book is
+ * (#417). The lessons keep the name while another file of the kind has it.
+ * False when the set has no such file.
+ */
+export async function dropMedia(tx: Tx, own: { id: string; structure: unknown; draft: unknown }, kind: MediaKind, fileId: string): Promise<boolean> {
+  const [removed] = await tx
+    .delete(textbookFile)
+    .where(and(eq(textbookFile.id, fileId), eq(textbookFile.textbookId, own.id), eq(textbookFile.kind, kind)))
+    .returning({ name: textbookFile.name });
+  if (!removed) return false;
+  const [namesake] = await tx
+    .select({ id: textbookFile.id })
+    .from(textbookFile)
+    .where(and(eq(textbookFile.textbookId, own.id), eq(textbookFile.kind, kind), eq(textbookFile.name, removed.name)))
+    .limit(1);
+  if (namesake) return true;
+  const strip = (s: unknown) => (s ? MEDIA[kind].without(s as TextbookStructure, removed.name) : null);
+  await tx.update(textbook).set({ structure: strip(own.structure), structureDraft: strip(own.draft) }).where(eq(textbook.id, own.id));
+  return true;
 }
 
 /** This teacher's sets, newest first. */
