@@ -4,7 +4,7 @@
 #
 # Debian, not Alpine: CI builds and tests on glibc, and the native parts of
 # the toolchain are installed from the same lockfile entries here.
-FROM node:22-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /srv
 
 COPY package.json package-lock.json ./
@@ -17,7 +17,7 @@ COPY app app
 COPY deploy/seed deploy/seed
 RUN npm run build -w app
 
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 ENV NODE_ENV=production NPM_CONFIG_UPDATE_NOTIFIER=false
 WORKDIR /srv
 
