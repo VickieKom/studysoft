@@ -22,6 +22,9 @@ import {
 import { deleteTextbook, removeVideo } from "../../library/textbook-use";
 import { router, teacherProcedure } from "../core/trpc";
 
+/** A refused file: a limit of the set has a code of its own, so the page sends no more files after it (#472). */
+const notAdded = ({ error, full }: { error: string; full: boolean }) => new TRPCError({ code: full ? "PAYLOAD_TOO_LARGE" : "BAD_REQUEST", message: error });
+
 const notFound = () => new TRPCError({ code: "NOT_FOUND" });
 const title = z.string().trim().min(1).max(200);
 const fileName = z.string().trim().min(1).max(300);
@@ -270,7 +273,7 @@ export const textbooksRouter = router({
     .mutation(async ({ ctx, input }) => {
       const added = await addMedia(ctx.db, ctx.teacherId, input.textbookId, "track", { name: input.name, file: input.file });
       if (!added) throw notFound();
-      if (typeof added === "object") throw new TRPCError({ code: "BAD_REQUEST", message: added.error });
+      if (typeof added === "object") throw notAdded(added);
       return { added: added === "added" };
     }),
 
@@ -290,7 +293,7 @@ export const textbooksRouter = router({
     .mutation(async ({ ctx, input }) => {
       const added = await addMedia(ctx.db, ctx.teacherId, input.textbookId, "video", { name: input.name, file: input.file });
       if (!added) throw notFound();
-      if (typeof added === "object") throw new TRPCError({ code: "BAD_REQUEST", message: added.error });
+      if (typeof added === "object") throw notAdded(added);
       return { added: added === "added" };
     }),
 

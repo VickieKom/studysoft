@@ -7,7 +7,7 @@ import { MAX_TRACKS_BYTES } from "@/domain/textbook";
 import { lessonsWithTrack, lessonsWithVideo, namedLessons, type TextbookStructure } from "@/domain/textbook-structure";
 import { Button } from "./button";
 import { routerClient } from "./router-client";
-import { refusal, shortName, upload } from "./textbook-upload-form";
+import { isFull, refusal, shortName, upload } from "./textbook-upload-form";
 
 type Media = { id: string; name: string };
 type Props = {
@@ -63,7 +63,8 @@ function chosenOnce(files: File[]): File[] {
 /**
  * Adding files of a kind to a set and taking one off. A file is in the set as
  * soon as it is sent, so an upload that breaks off loses only the rest;
- * choosing the same files again sends only those.
+ * choosing the same files again sends only those. Once the set is at a limit,
+ * the files left are not uploaded (#472).
  */
 function useMedia(kind: keyof typeof KINDS, { textbookId, structures }: Props, media: Media[]) {
   const words = KINDS[kind];
@@ -89,6 +90,7 @@ function useMedia(kind: keyof typeof KINDS, { textbookId, structures }: Props, m
     let present = chosen.length - missing.length;
     const failed: string[] = [];
     let reason: string | null = null;
+    let limit: string | null = null;
     for (const [i, file] of missing.entries()) {
       setStatus(`Загружается ${words.one} ${i + 1} из ${missing.length}`);
       try {
@@ -96,13 +98,19 @@ function useMedia(kind: keyof typeof KINDS, { textbookId, structures }: Props, m
         if (saved.added) added++;
         else present++;
       } catch (caught) {
+        if (isFull(caught)) {
+          limit = refusal(caught);
+          failed.push(...missing.slice(i).map(shortName));
+          break;
+        }
         failed.push(shortName(file));
         reason ??= refusal(caught);
       }
     }
     setStatus([`Добавлено: ${added}`, ...(present > 0 ? [`Уже есть: ${present}`] : [])].join(". "));
     if (failed.length > 0) {
-      setError(`Не загрузились (${failed.length}): ${failed.join(", ")}. ${reason ?? "Выберите те же файлы ещё раз: добавятся только недостающие"}`);
+      const why = [reason, limit].filter((r) => r !== null).join(". ");
+      setError(`Не загрузились (${failed.length}): ${failed.join(", ")}. ${why || "Выберите те же файлы ещё раз: добавятся только недостающие"}`);
     }
     setPending(false);
     router.refresh();
