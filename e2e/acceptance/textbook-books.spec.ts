@@ -192,7 +192,10 @@ test("the pages of a book that failed to render can be cleared in the editor, an
   await expect(outline(page).getByRole("alert")).toHaveCount(0);
 
   await book(page, "Workbook").getByLabel("Новый Workbook (PDF)").setInputFiles(file("broken.pdf", Buffer.from("%PDF-1.4\nnot a book at all\n")));
+  // Reloaded before the file is saved, the page would break off the upload (#446).
+  const replaced = page.waitForResponse((response) => response.url().includes("teacher.textbooks.replaceBook"), { timeout: 30_000 });
   await book(page, "Workbook").getByRole("button", { name: "Заменить", exact: true }).click();
+  await replaced;
   await status(page, "Workbook", "Не получилось");
   await outline(page).getByRole("button", { name: "Изменить", exact: true }).click();
   await expect(lesson(1).getByLabel("Workbook с")).toHaveValue("1");

@@ -192,6 +192,8 @@ test("a teacher's book is added to a textbook created without one, and its struc
 
   await page.getByLabel("Teacher's Book (PDF)").setInputFiles({ name: "teachers-book.pdf", mimeType: "application/pdf", buffer: pdf(2) });
   await control(page, "Добавить Teacher's Book").click();
+  // The page shows the book by itself once it is saved. Reloaded before that, it would break off the upload (#446).
+  await expect(page.getByRole("region", { name: "Teacher's Book", exact: true })).toBeVisible({ timeout: 30_000 });
   await rendered(page, ["Teacher's Book"]);
   await page.getByRole("region", { name: "Teacher's Book", exact: true }).getByText("Показать страницы").click();
   await expect(page.getByRole("region", { name: "Teacher's Book", exact: true }).getByRole("img", { name: /^Страница \d+$/ })).toHaveCount(2);
