@@ -28,7 +28,7 @@ async function lessonsPlanning(tx: Tx, teacherId: string, uses: (stage: PlanStag
         sql`${lesson.startsAt} + ${lesson.durationMinutes} * interval '1 minute' + interval '1 hour' > ${now.toISOString()}`,
       ),
     )
-    .orderBy(asc(lesson.startsAt));
+    .orderBy(asc(lesson.startsAt), asc(student.firstName));
   return rows.filter((r) => [r.plan, r.draft].some((p) => ((p as LessonPlan | null)?.stages ?? []).some(uses)));
 }
 
