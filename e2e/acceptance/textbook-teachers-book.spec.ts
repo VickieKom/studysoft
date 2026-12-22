@@ -120,6 +120,8 @@ test("a textbook is created with a teacher's book, whose pages render like the o
   textbookId = page.url().split("/").at(-1)!;
 
   await rendered(page, ["Student's Book", "Workbook", "Teacher's Book"]);
+  // A book's pages are folded in «Файлы» (#460).
+  await page.getByRole("region", { name: "Teacher's Book", exact: true }).getByText("Показать страницы").click();
   const pages = page.getByRole("region", { name: "Teacher's Book", exact: true }).getByRole("img", { name: /^Страница \d+$/ });
   await expect(pages).toHaveCount(3);
   teacherPage = new URL((await pages.nth(1).getAttribute("src"))!, page.url()).toString();
@@ -191,6 +193,7 @@ test("a teacher's book is added to a textbook created without one, and its struc
   await page.getByLabel("Teacher's Book (PDF)").setInputFiles({ name: "teachers-book.pdf", mimeType: "application/pdf", buffer: pdf(2) });
   await control(page, "Добавить Teacher's Book").click();
   await rendered(page, ["Teacher's Book"]);
+  await page.getByRole("region", { name: "Teacher's Book", exact: true }).getByText("Показать страницы").click();
   await expect(page.getByRole("region", { name: "Teacher's Book", exact: true }).getByRole("img", { name: /^Страница \d+$/ })).toHaveCount(2);
   await expect(outline).toContainText("Подтверждена");
   await expect(outline.getByRole("link", { name: "1.1", exact: true })).toBeVisible();

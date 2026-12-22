@@ -121,6 +121,8 @@ test("«Заменить» puts a new teacher's book in place; a range past its 
   await expect(outline).toContainText("Подтверждена");
 
   const teachers = page.getByRole("region", { name: "Teacher's Book", exact: true });
+  // A book's pages are folded in «Файлы» (#460).
+  await teachers.getByText("Показать страницы").click();
   const oldPage = new URL((await teachers.getByRole("img", { name: "Страница 2", exact: true }).getAttribute("src"))!, page.url()).toString();
   expect((await page.request.get(oldPage)).status()).toBe(200);
 
@@ -129,6 +131,7 @@ test("«Заменить» puts a new teacher's book in place; a range past its 
   // The old book is gone once the replacement is saved; only then is the new one's rendering worth waiting for.
   await expect.poll(async () => (await page.request.get(oldPage)).status(), { timeout: 30_000 }).toBe(404);
   await rendered(page, ["Teacher's Book"]);
+  await teachers.getByText("Показать страницы").click();
   await expect(page.getByRole("region", { name: "Teacher's Book", exact: true }).getByRole("img", { name: /^Страница \d+$/ })).toHaveCount(2);
   await expect(outline).toContainText("юнит 1, урок 1: в Teacher's Book 2 страниц, а урок доходит до 3");
   await expect(outline).not.toContainText("урок 2:");

@@ -100,6 +100,8 @@ test("the teacher uploads a book and tracks; the pages are rendered, and a track
     await page.reload();
     await expect(book.getByText("Готов", { exact: true })).toBeVisible({ timeout: 1000 });
   }).toPass({ timeout: 30_000 });
+  // The pages and the tracks are folded in «Файлы» (#460).
+  await book.getByText("Показать страницы").click();
   const pages = book.getByRole("img", { name: /^Страница \d+$/ });
   await expect(pages).toHaveCount(3);
   pageAddress = new URL((await pages.nth(1).getAttribute("src"))!, page.url()).toString();
@@ -107,6 +109,7 @@ test("the teacher uploads a book and tracks; the pages are rendered, and a track
   expect(forTeacher.status()).toBe(200);
   expect(forTeacher.headers()["content-type"]).toMatch(/^image\//);
 
+  await page.getByText("Показать треки").click();
   const tracks = page.getByRole("list", { name: "Треки" }).getByRole("listitem");
   await expect(tracks).toHaveCount(2);
   await expect(tracks.first()).toContainText("1-01");
