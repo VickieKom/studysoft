@@ -5,7 +5,7 @@
 // 2026-11-26. The student and the parent still never see it.
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Database } from "../db/client";
-import { homework, lesson, lessonPlan, lessonState, libraryMaterial, textbook, textbookFile, vocabularyWord } from "../db/schema";
+import { homework, lesson, lessonPlan, lessonState, libraryMaterial, textbook, textbookFile, videoAnswer, vocabularyWord } from "../db/schema";
 import { type LessonPlan, lessonPlanSchema } from "../../domain/lesson-plan";
 import { orderedLessons, studentWithTextbook } from "../lesson/prep";
 
@@ -127,12 +127,19 @@ async function stageTitles(db: Database, teacherId: string, studentId: string, p
         .innerJoin(textbook, eq(textbook.id, textbookFile.textbookId))
         .where(and(eq(textbook.teacherId, teacherId), inArray(textbookFile.id, fileIds)))
     : [];
+  // A video taken off its set since (#462) keeps its name in the answers given under it.
+  const answered = fileIds.length
+    ? await db
+        .select({ id: videoAnswer.materialId, name: videoAnswer.title })
+        .from(videoAnswer)
+        .where(and(eq(videoAnswer.teacherId, teacherId), eq(videoAnswer.studentId, studentId), inArray(videoAnswer.materialId, fileIds)))
+    : [];
   const book = await studentWithTextbook(db, teacherId, studentId);
 
   return {
     materials: new Map(materials.map((m) => [m.id, { kind: m.kind, title: m.title }])),
     homework: new Map(homeworkRows.map((h) => [h.id, h.title])),
-    videos: new Map(videos.map((v) => [v.id, v.name])),
+    videos: new Map([...answered, ...videos].map((v) => [v.id, v.name])),
     bookLessons: new Map(orderedLessons(book?.structure ?? null).map((l) => [l.id, l.label])),
   };
 }

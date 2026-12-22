@@ -19,6 +19,7 @@ import { StudentTextbook } from "@/components/student-textbook";
 import { dateIn, dayMonthIn, LESSON_STATUS_LABELS } from "@/domain/schedule";
 import { StudentNotes } from "@/components/student-notes";
 import { StudentPayments } from "@/components/student-payments";
+import { VideoAnswers } from "@/components/video-answers";
 import { CONTACT_FIELDS, PROFILE_FIELDS, STATUS_LABELS, timeZoneLabel } from "@/domain/student";
 import { teacherCaller } from "../../caller";
 import { studentOrNotFound } from "../student";
@@ -133,6 +134,9 @@ export default async function StudentCardPage({ params }: Props) {
                   )}
                   {lesson.unit && <span>{lesson.unit}</span>}
                   {lesson.note && <span className="w-full whitespace-pre-line text-text-secondary">{lesson.note}</span>}
+                  {lesson.videoAnswers.map((video) => (
+                    <VideoAnswers key={video.id} {...video} />
+                  ))}
                 </li>
               ))}
             </ul>

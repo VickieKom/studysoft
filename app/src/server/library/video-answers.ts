@@ -6,7 +6,7 @@
 // «Ошибки по темам» as «Видео: <title>». Keys never go out: the tasks leave
 // as studentView(), the verdicts stay here (AGENTS.md, rule 4).
 import { createHash, createHmac } from "node:crypto";
-import { and, eq, gt, gte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, sql } from "drizzle-orm";
 import { answerText } from "../../domain/homework";
 import { type Answer, type StudentTask, studentView, type Task } from "../../domain/homework-format";
 import type { Database } from "../db/client";
@@ -130,4 +130,30 @@ export async function videoMistakes(database: Database, teacherId: string, stude
       verdicts[i] === false ? [{ topic: task.topic ?? null, task: task.prompt, answer: answerText(task, answers[i] ?? null), title: row.title, at: row.at }] : [],
     );
   });
+}
+
+export type LessonVideoAnswers = { id: string; title: string; tasks: { prompt: string; answer: string | null; verdict: boolean | null }[] };
+
+/** What the student answered under videos, by lesson, for the past lessons on their card (#462): kept when the video is gone. */
+export async function answersByLesson(database: Database, teacherId: string, studentId: string): Promise<Map<string, LessonVideoAnswers[]>> {
+  const rows = await database
+    .select({
+      id: videoAnswer.id,
+      lessonId: videoAnswer.lessonId,
+      title: videoAnswer.title,
+      tasks: videoAnswer.tasks,
+      answers: videoAnswer.answers,
+      verdicts: videoAnswer.verdicts,
+    })
+    .from(videoAnswer)
+    .where(and(eq(videoAnswer.teacherId, teacherId), eq(videoAnswer.studentId, studentId)))
+    .orderBy(asc(videoAnswer.submittedAt));
+  const byLesson = new Map<string, LessonVideoAnswers[]>();
+  for (const row of rows) {
+    const answers = row.answers as (Answer | null)[];
+    const verdicts = row.verdicts as (boolean | null)[];
+    const tasks = (row.tasks as Task[]).map((task, i) => ({ prompt: task.prompt, answer: answerText(task, answers[i] ?? null), verdict: verdicts[i] ?? null }));
+    byLesson.set(row.lessonId, [...(byLesson.get(row.lessonId) ?? []), { id: row.id, title: row.title, tasks }]);
+  }
+  return byLesson;
 }

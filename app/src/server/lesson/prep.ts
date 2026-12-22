@@ -341,8 +341,9 @@ type Saved = "saved" | "not_found" | "conflict" | { errors: string[] };
 
 /**
  * Checks a plan and writes it in one transaction holding the student's row
- * (#463): their textbook cannot change between the check and the write, and a
- * set a student has cannot be deleted, so no plan is saved for a deleted set.
+ * and their set's: the textbook cannot change between the check and the
+ * write, a set a student has cannot be deleted (#463), and a video cannot be
+ * taken off the set (#462), so no plan is saved for what is gone.
  * The homework prepared for the lesson is held before the student: writing the
  * plan locks its row, and publishing it takes the two in that order.
  */
@@ -358,7 +359,8 @@ async function checkedPlan(
     const found = await ownLesson(tx, teacherId, lessonId);
     if (!found) return "not_found";
     if (homeworkId) await tx.select({ id: homework.id }).from(homework).where(and(eq(homework.id, homeworkId), eq(homework.teacherId, teacherId))).for("share");
-    await tx.select({ id: student.id }).from(student).where(eq(student.id, found.studentId)).for("share");
+    const [holder] = await tx.select({ textbookId: student.textbookId }).from(student).where(eq(student.id, found.studentId)).for("share");
+    if (holder?.textbookId) await tx.select({ id: textbook.id }).from(textbook).where(eq(textbook.id, holder.textbookId)).for("share");
     const checked = await checkPlan(tx, teacherId, found.studentId, input);
     if (!checked.ok) return { errors: checked.errors };
     return write(tx, found.studentId, checked.plan);
