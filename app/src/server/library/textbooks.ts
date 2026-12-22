@@ -11,7 +11,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
-import { BOOK_KINDS, type BookKind, MAX_TEXTBOOK_VIDEOS, MAX_TRACKS, MAX_TRACKS_BYTES, type RenderStatus } from "../../domain/textbook";
+import { BOOK_KINDS, BOOK_LABELS, type BookKind, MAX_TEXTBOOK_VIDEOS, MAX_TRACKS, MAX_TRACKS_BYTES, type RenderStatus } from "../../domain/textbook";
 import { openBlob, saveBlob } from "../blob/store";
 import type { Database } from "../db/client";
 import { blob, textbook, textbookFile, textbookPage } from "../db/schema";
@@ -132,20 +132,57 @@ export async function createTextbook(db: Database, teacherId: string, input: New
   return { id: created.id };
 }
 
+/** A transaction of `db`, for the reads a locking write repeats inside it. */
+export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+/** A book's PDF, uploaded first (`/api/files/textbooks`). */
+type BookFile = { name: string; file: string };
+
+/** Whether a file is this teacher's uploaded PDF, not yet in a set; locks it, so two sets cannot take it at once. */
+async function isNewPdf(tx: Tx, teacherId: string, id: string): Promise<boolean> {
+  const [file] = await tx
+    .select({ contentType: blob.contentType, used: textbookFile.id })
+    .from(blob)
+    .leftJoin(textbookFile, eq(textbookFile.blobId, blob.id))
+    .where(and(eq(blob.id, id), eq(blob.teacherId, teacherId)))
+    .for("update", { of: blob });
+  return file !== undefined && !file.used && file.contentType === "application/pdf";
+}
+
+const FILE_REFUSED = { error: "Файл не найден: загрузите его ещё раз" };
+
+/** Puts a checked PDF into a set as its book, to be rendered. */
+async function insertBook(tx: Tx, textbookId: string, kind: BookKind, input: BookFile): Promise<{ id: string }> {
+  const [row] = await tx
+    .insert(textbookFile)
+    .values({
+      textbookId,
+      kind,
+      name: input.name,
+      blobId: input.file,
+      position: BOOK_KINDS.indexOf(kind),
+      renderStatus: "queued",
+      renderBoot: BOOT_ID,
+    })
+    .returning({ id: textbookFile.id });
+  return { id: row!.id };
+}
+
 /**
- * «Добавить Teacher's Book» (#414): adds the teacher's book, uploaded first
- * (`/api/files/textbooks`), to a set of this teacher that has none, and
- * starts its rendering. The set's structure is not touched. Null when it is
- * not this teacher's set; otherwise its file, or a message the teacher reads.
+ * «Добавить» of a book (#414, any book #461): adds it to a set of this
+ * teacher that has none of its kind, and starts its rendering. The set's
+ * structure is not touched. Null when it is not this teacher's set;
+ * otherwise its file, or a message the teacher reads.
  */
-export async function addTeachersBook(
+export async function addBook(
   db: Database,
   teacherId: string,
   textbookId: string,
-  input: { name: string; file: string },
+  kind: BookKind,
+  input: BookFile,
 ): Promise<{ id: string } | { error: string } | null> {
   const added = await db.transaction(async (tx): Promise<{ id: string } | { error: string } | null> => {
-    // The set's row is locked first, so two additions at once cannot both find no teacher's book.
+    // The set's row is locked first, so two additions at once cannot both find no such book.
     const [own] = await tx
       .select({ id: textbook.id })
       .from(textbook)
@@ -155,47 +192,26 @@ export async function addTeachersBook(
     const [present] = await tx
       .select({ id: textbookFile.id })
       .from(textbookFile)
-      .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, "teachers_book")));
-    if (present) return { error: "Teacher's Book в учебнике уже есть" };
-    const [file] = await tx
-      .select({ contentType: blob.contentType, used: textbookFile.id })
-      .from(blob)
-      .leftJoin(textbookFile, eq(textbookFile.blobId, blob.id))
-      .where(and(eq(blob.id, input.file), eq(blob.teacherId, teacherId)))
-      .for("update", { of: blob });
-    if (!file || file.used || file.contentType !== "application/pdf") return { error: "Файл не найден: загрузите его ещё раз" };
-    const [row] = await tx
-      .insert(textbookFile)
-      .values({
-        textbookId,
-        kind: "teachers_book",
-        name: input.name,
-        blobId: input.file,
-        position: 0,
-        renderStatus: "queued",
-        renderBoot: BOOT_ID,
-      })
-      .returning({ id: textbookFile.id });
-    return { id: row!.id };
+      .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, kind)));
+    if (present) return { error: `${BOOK_LABELS[kind]} в учебнике уже есть` };
+    if (!(await isNewPdf(tx, teacherId, input.file))) return FILE_REFUSED;
+    return insertBook(tx, textbookId, kind, input);
   });
   if (added && "id" in added) void renderBook(db, teacherId, added.id);
   return added;
 }
 
-/** A transaction of `db`, for the reads a locking write repeats inside it. */
-export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
-
 /**
- * Takes the set's teacher's book off (#417): its pages and its row. The file
- * row is locked first: a rendering still writing its pages waits, then finds
- * the book gone and fails, which leaves nothing behind. Its blobs are left to
+ * Takes a book off its set (#417): its pages and its row. The file row is
+ * locked first: a rendering still writing its pages waits, then finds the
+ * book gone and fails, which leaves nothing behind. Its blobs are left to
  * the cleanup of unreferenced ones.
  */
-export async function dropTeachersBook(tx: Tx, textbookId: string): Promise<boolean> {
+export async function dropBook(tx: Tx, textbookId: string, kind: BookKind): Promise<boolean> {
   const [book] = await tx
     .select({ id: textbookFile.id })
     .from(textbookFile)
-    .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, "teachers_book")))
+    .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, kind)))
     .for("update");
   if (!book) return false;
   await tx.delete(textbookPage).where(eq(textbookPage.fileId, book.id));
@@ -204,17 +220,19 @@ export async function dropTeachersBook(tx: Tx, textbookId: string): Promise<bool
 }
 
 /**
- * «Заменить» (#417): a new PDF, uploaded first, in the teacher's book's
- * place, rendered after it. The structure is not touched: a range past the
- * new file's pages shows as a problem at its lesson (`structureProblems`).
- * The old file is served to nobody from then on. Null when it is not this
- * teacher's set; otherwise the new book's file, or a message she reads.
+ * «Заменить» (#417, any book #461): a new PDF, uploaded first, in the place
+ * of the set's book, rendered after it. The structure is not touched: a range
+ * past the new file's pages shows as a problem at its lesson
+ * (`structureProblems`). The old file is served to nobody from then on. Null
+ * when it is not this teacher's set; otherwise the new book's file, or a
+ * message she reads.
  */
-export async function replaceTeachersBook(
+export async function replaceBook(
   db: Database,
   teacherId: string,
   textbookId: string,
-  input: { name: string; file: string },
+  kind: BookKind,
+  input: BookFile,
 ): Promise<{ id: string } | { error: string } | null> {
   const replaced = await db.transaction(async (tx): Promise<{ id: string } | { error: string } | null> => {
     const [own] = await tx
@@ -223,39 +241,38 @@ export async function replaceTeachersBook(
       .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId)))
       .for("update");
     if (!own) return null;
-    const [file] = await tx
-      .select({ contentType: blob.contentType, used: textbookFile.id })
-      .from(blob)
-      .leftJoin(textbookFile, eq(textbookFile.blobId, blob.id))
-      .where(and(eq(blob.id, input.file), eq(blob.teacherId, teacherId)))
-      .for("update", { of: blob });
-    if (!file || file.used || file.contentType !== "application/pdf") return { error: "Файл не найден: загрузите его ещё раз" };
-    if (!(await dropTeachersBook(tx, textbookId))) return { error: "Teacher's Book в учебнике нет: добавьте её" };
-    const [row] = await tx
-      .insert(textbookFile)
-      .values({ textbookId, kind: "teachers_book", name: input.name, blobId: input.file, position: 0, renderStatus: "queued", renderBoot: BOOT_ID })
-      .returning({ id: textbookFile.id });
-    return { id: row!.id };
+    if (!(await isNewPdf(tx, teacherId, input.file))) return FILE_REFUSED;
+    if (!(await dropBook(tx, textbookId, kind))) return { error: `${BOOK_LABELS[kind]} в учебнике нет: сначала добавьте` };
+    return insertBook(tx, textbookId, kind, input);
   });
   if (replaced && "id" in replaced) void renderBook(db, teacherId, replaced.id);
   return replaced;
 }
 
 /**
- * «Убрать» (#417): takes the teacher's book off the set, and its ranges off
- * the confirmed structure and the draft at once, the rest of them unchanged
- * (product owner, 2026-11-26). False when it is not this teacher's set or it
- * has no teacher's book.
+ * «Убрать» (#417, any book #461): takes a book off the set, and its ranges
+ * off the confirmed structure and the draft at once, the rest of them
+ * unchanged (product owner, 2026-11-26). A set's only book stays (product
+ * owner, 2026-12-22): "last". False when it is not this teacher's set or it
+ * has no such book.
  */
-export async function removeTeachersBook(db: Database, teacherId: string, textbookId: string): Promise<boolean> {
+export async function removeBook(db: Database, teacherId: string, textbookId: string, kind: BookKind): Promise<boolean | "last"> {
   return db.transaction(async (tx) => {
+    // Locked first, so two removals at once cannot each count the other's book as the one left.
     const [own] = await tx
       .select({ structure: textbook.structure, draft: textbook.structureDraft })
       .from(textbook)
       .where(and(eq(textbook.id, textbookId), eq(textbook.teacherId, teacherId)))
       .for("update");
-    if (!own || !(await dropTeachersBook(tx, textbookId))) return false;
-    const strip = (s: unknown) => (s ? withoutBook(s as TextbookStructure, "teachers_book") : null);
+    if (!own) return false;
+    const books = await tx
+      .select({ kind: textbookFile.kind })
+      .from(textbookFile)
+      .where(and(eq(textbookFile.textbookId, textbookId), inArray(textbookFile.kind, BOOK_KINDS)));
+    if (!books.some((b) => b.kind === kind)) return false;
+    if (books.length === 1) return "last";
+    await dropBook(tx, textbookId, kind);
+    const strip = (s: unknown) => (s ? withoutBook(s as TextbookStructure, kind) : null);
     await tx.update(textbook).set({ structure: strip(own.structure), structureDraft: strip(own.draft) }).where(eq(textbook.id, textbookId));
     return true;
   });

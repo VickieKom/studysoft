@@ -7,6 +7,7 @@ import { and, eq, lt, sql } from "drizzle-orm";
 import type { LessonPlan } from "../../domain/lesson-plan";
 import {
   type BookLesson,
+  firstBook,
   initialState,
   type KeptState,
   type LessonBook,
@@ -14,6 +15,7 @@ import {
   lessonStateSchema,
   type StageHomework,
   type StageVideo,
+  type StateStage,
 } from "../../domain/lesson-state";
 import { type BookKind, isStageBook, STAGE_BOOK_KINDS, type StageBookKind } from "../../domain/textbook";
 import type { TextbookStructure } from "../../domain/textbook-structure";
@@ -133,6 +135,12 @@ export async function lessonResources(db: Database, teacherId: string, lessonId:
   };
 }
 
+/** A book stage left on a book since taken off the set (#461) opens on the lesson's first book that is there. */
+function onBookLeft(stage: StateStage, { books, lessons }: LessonResources): StateStage {
+  if (stage.type !== "book" || books.length === 0 || books.some((b) => b.kind === stage.kind)) return stage;
+  return { ...stage, kind: firstBook(lessons.find((l) => l.id === stage.lessonId), books) };
+}
+
 /** The state kept on the server, or the one the plan starts with when none is kept yet. */
 async function keptOrInitial(db: Database, lessonId: string, plan: LessonPlan, resources: LessonResources) {
   const [row] = await db
@@ -143,7 +151,7 @@ async function keptOrInitial(db: Database, lessonId: string, plan: LessonPlan, r
   // A track taken off the set since (#460) is no longer playing: kept, it would have every later save refused.
   const track = parsed?.data?.track && resources.tracks.some((t) => t.name === parsed.data.track!.name) ? parsed.data.track : null;
   const kept: KeptState = parsed?.success
-    ? { revision: row!.revision, state: { ...parsed.data, track } }
+    ? { revision: row!.revision, state: { ...parsed.data, track, stages: parsed.data.stages.map((s) => onBookLeft(s, resources)) } }
     : { revision: 0, state: initialState(plan, resources.lessons, resources.books, new Date()) };
   return { kept, note: row?.note ?? "" };
 }

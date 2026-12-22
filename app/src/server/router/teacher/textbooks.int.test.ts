@@ -5,7 +5,7 @@ import { removeUnreferencedBlobs } from "../../blob/store";
 import { closeDb, db } from "../../db/client";
 import { blob, textbook, textbookFile, textbookPage } from "../../db/schema";
 import { env } from "../../env";
-import { dropTeachersBook, renderBook } from "../../library/textbooks";
+import { dropBook, renderBook } from "../../library/textbooks";
 import { mp3, pdf } from "../../testing/files";
 import { seedTeachers, signedInHeaders } from "../../testing/requests";
 import { createServerCaller, handleRouterRequest, handleTextbookFileRequest, handleTextbookUpload } from "../index";
@@ -197,13 +197,13 @@ describe("textbook sets", () => {
 
     const file = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
     // Another teacher's call is answered as for a missing set, and adds nothing.
-    await expect(createServerCaller(otherHeaders).teacher.textbooks.addTeachersBook({ textbookId: id, name: "tb.pdf", file })).rejects.toMatchObject({
+    await expect(createServerCaller(otherHeaders).teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "tb.pdf", file })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
     const track = (await upload(teacherHeaders, "track", mp3())).body!.file!;
-    await expect(teacher.teacher.textbooks.addTeachersBook({ textbookId: id, name: "tb.mp3", file: track })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(teacher.teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "tb.mp3", file: track })).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-    await teacher.teacher.textbooks.addTeachersBook({ textbookId: id, name: "tb.pdf", file });
+    await teacher.teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "tb.pdf", file });
     const found = await rendered(id);
     expect(found.books.map((b) => [b.kind, b.status, b.pageCount])).toEqual([
       ["students_book", "done", 3],
@@ -214,13 +214,13 @@ describe("textbook sets", () => {
     expect(after.structureRevision).toBe(before.structureRevision);
 
     const second = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
-    await expect(teacher.teacher.textbooks.addTeachersBook({ textbookId: id, name: "tb2.pdf", file: second })).rejects.toMatchObject({
+    await expect(teacher.teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "tb2.pdf", file: second })).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: "Teacher's Book в учебнике уже есть",
     });
     // The file already in the set cannot be added again either.
     const other = await newTextbook("Another set");
-    await expect(teacher.teacher.textbooks.addTeachersBook({ textbookId: other, name: "tb.pdf", file })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(teacher.teacher.textbooks.addBook({ textbookId: other, kind: "teachers_book", name: "tb.pdf", file })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("make a second addition of a teacher's book wait for one holding the set, then refuse it (#414)", async () => {
@@ -240,7 +240,7 @@ describe("textbook sets", () => {
       await tx.insert(textbookFile).values({ textbookId: id, kind: "teachers_book", name: "first.pdf", blobId: first, position: 0, renderStatus: "queued" });
     });
     await isLocked;
-    const adding = teacher.teacher.textbooks.addTeachersBook({ textbookId: id, name: "second.pdf", file: second }).catch((e: unknown) => e);
+    const adding = teacher.teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "second.pdf", file: second }).catch((e: unknown) => e);
     expect(await Promise.race([adding, new Promise((resolve) => setTimeout(() => resolve("waiting"), 300))])).toBe("waiting");
     release();
     await holding;
@@ -281,10 +281,10 @@ describe("textbook sets", () => {
     expect((await teacher.teacher.textbooks.structure({ id })).problems).toEqual([]);
 
     const shorter = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
-    await expect(createServerCaller(otherHeaders).teacher.textbooks.replaceTeachersBook({ textbookId: id, name: "x.pdf", file: shorter })).rejects.toMatchObject({
+    await expect(createServerCaller(otherHeaders).teacher.textbooks.replaceBook({ textbookId: id, kind: "teachers_book", name: "x.pdf", file: shorter })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
-    await teacher.teacher.textbooks.replaceTeachersBook({ textbookId: id, name: "teachers-book-2.pdf", file: shorter });
+    await teacher.teacher.textbooks.replaceBook({ textbookId: id, kind: "teachers_book", name: "teachers-book-2.pdf", file: shorter });
     const after = await rendered(id);
     expect(after.books.map((b) => [b.kind, b.pageCount])).toEqual([
       ["students_book", 3],
@@ -299,7 +299,7 @@ describe("textbook sets", () => {
     // A set without a teacher's book has none to replace.
     const plain = await newTextbook("Nothing to replace");
     const another = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
-    await expect(teacher.teacher.textbooks.replaceTeachersBook({ textbookId: plain, name: "x.pdf", file: another })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(teacher.teacher.textbooks.replaceBook({ textbookId: plain, kind: "teachers_book", name: "x.pdf", file: another })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("remove the teacher's book with its ranges from the confirmed structure and the draft, the rest unchanged (#417)", async () => {
@@ -326,8 +326,8 @@ describe("textbook sets", () => {
       confirm: false,
     });
 
-    await expect(createServerCaller(otherHeaders).teacher.textbooks.removeTeachersBook({ textbookId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await teacher.teacher.textbooks.removeTeachersBook({ textbookId: id });
+    await expect(createServerCaller(otherHeaders).teacher.textbooks.removeBook({ textbookId: id, kind: "teachers_book" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "teachers_book" });
     expect((await teacher.teacher.textbooks.get({ id })).books.map((b) => b.kind)).toEqual(["students_book"]);
     expect((await fetchFile(teacherHeaders, teachersBook, "1")).status).toBe(404);
     const view = await teacher.teacher.textbooks.structure({ id });
@@ -336,7 +336,7 @@ describe("textbook sets", () => {
     expect(view.draft!.units[0]!.lessons.map((l) => l.pages)).toEqual([{ students_book: { from: 1, to: 2 } }, { students_book: { from: 1, to: 2 } }]);
     expect(view.problems).toEqual([]);
     // Nothing to remove the second time.
-    await expect(teacher.teacher.textbooks.removeTeachersBook({ textbookId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "teachers_book" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("make a structure save wait for «Убрать» holding the set, then check it against the books left (#417)", async () => {
@@ -364,7 +364,7 @@ describe("textbook sets", () => {
     const released = new Promise<void>((resolve) => (release = resolve));
     const removing = db().transaction(async (tx) => {
       await tx.select({ id: textbook.id }).from(textbook).where(eq(textbook.id, id)).for("update");
-      await dropTeachersBook(tx, id);
+      await dropBook(tx, id, "teachers_book");
       locked();
       await released;
     });
@@ -396,7 +396,7 @@ describe("textbook sets", () => {
     const isLocked = new Promise<void>((resolve) => (locked = resolve));
     const released = new Promise<void>((resolve) => (release = resolve));
     const removing = db().transaction(async (tx) => {
-      expect(await dropTeachersBook(tx, id)).toBe(true);
+      expect(await dropBook(tx, id, "teachers_book")).toBe(true);
       locked();
       await released;
     });
@@ -519,6 +519,90 @@ describe("textbook sets", () => {
     );
     const { structure } = await teacher.teacher.textbooks.structure({ id });
     expect(structure!.units[0]!.lessons[0]).toMatchObject({ title: "1.1", tracks: ["1-02"] });
+  });
+
+  /** A set with a three-page student's book and a two-page workbook, rendered. */
+  async function twoBooks(title: string) {
+    const [students, workbook] = [(await upload(teacherHeaders, "book", pdf(3))).body!.file!, (await upload(teacherHeaders, "book", pdf(2))).body!.file!];
+    const { id } = await teacher.teacher.textbooks.create({
+      title,
+      level: "A2",
+      books: [
+        { kind: "students_book", name: "book.pdf", file: students },
+        { kind: "workbook", name: "workbook.pdf", file: workbook },
+      ],
+      tracks: [],
+    });
+    return { id, found: await rendered(id) };
+  }
+
+  it("add, replace and take off any book; the only one is refused (#461)", async () => {
+    const { id, found } = await twoBooks("Any book");
+    const other = createServerCaller(otherHeaders).teacher.textbooks;
+    const pages = { students_book: { from: 1, to: 3 }, workbook: { from: 1, to: 2 } };
+    const { revision } = await teacher.teacher.textbooks.structure({ id });
+    const structure = { units: [{ title: "Unit 1", lessons: [{ title: "1.1", pages, tracks: [], words: [] }] }] };
+    await teacher.teacher.textbooks.saveStructure({ id, structure, revision, confirm: true });
+
+    // A refused file leaves the book that is there.
+    const track = (await upload(teacherHeaders, "track", mp3())).body!.file!;
+    await expect(teacher.teacher.textbooks.replaceBook({ textbookId: id, kind: "students_book", name: "x.mp3", file: track })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await teacher.teacher.textbooks.get({ id })).books).toEqual(found.books);
+
+    const shorter = (await upload(teacherHeaders, "book", pdf(2))).body!.file!;
+    await teacher.teacher.textbooks.replaceBook({ textbookId: id, kind: "students_book", name: "book-2.pdf", file: shorter });
+    expect((await rendered(id)).books.map((b) => [b.kind, b.pageCount])).toEqual([
+      ["students_book", 2],
+      ["workbook", 2],
+    ]);
+    expect((await fetchFile(teacherHeaders, found.books[0]!.id, "1")).status).toBe(404);
+    const replaced = await teacher.teacher.textbooks.structure({ id });
+    expect(replaced.structure!.units[0]!.lessons[0]!.pages).toEqual(pages);
+    expect(replaced.problems).toEqual(["юнит 1, урок 1: в Student's Book 2 страниц, а урок доходит до 3"]);
+
+    for (const kind of ["students_book", "workbook"] as const) {
+      await expect(other.removeBook({ textbookId: id, kind })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    await expect(teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "teachers_book" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "students_book" });
+    expect((await teacher.teacher.textbooks.structure({ id })).structure!.units[0]!.lessons[0]!.pages).toEqual({ workbook: { from: 1, to: 2 } });
+    await expect(teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "workbook" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Это единственная книга учебника: её можно только заменить",
+    });
+
+    const again = (await upload(teacherHeaders, "book", pdf(1))).body!.file!;
+    await expect(teacher.teacher.textbooks.addBook({ textbookId: id, kind: "workbook", name: "w.pdf", file: again })).rejects.toMatchObject({ message: "Workbook в учебнике уже есть" });
+    await teacher.teacher.textbooks.addBook({ textbookId: id, kind: "students_book", name: "book-3.pdf", file: again });
+    expect((await rendered(id)).books.map((b) => [b.kind, b.pageCount])).toEqual([
+      ["students_book", 1],
+      ["workbook", 2],
+    ]);
+  });
+
+  it("keep one book when two removals meet: the second waits for the set, then finds its book the only one (#461)", async () => {
+    const { id } = await twoBooks("Two removals at once");
+    const removed = await whileHeld(
+      id,
+      (tx) => dropBook(tx, id, "students_book"),
+      () => teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "workbook" }).catch((e: unknown) => e),
+    );
+    expect(removed).toMatchObject({ code: "BAD_REQUEST" });
+    expect((await teacher.teacher.textbooks.get({ id })).books.map((b) => b.kind)).toEqual(["workbook"]);
+  });
+
+  it("show no problems of the structure while a book is queued or rendering (#443)", async () => {
+    const { id, found } = await twoBooks("Queued book");
+    const { revision } = await teacher.teacher.textbooks.structure({ id });
+    const structure = { units: [{ title: "Unit 1", lessons: [{ title: "1.1", pages: { workbook: { from: 1, to: 2 } }, tracks: [], words: [] }] }] };
+    await teacher.teacher.textbooks.saveStructure({ id, structure, revision, confirm: true });
+    const problems = async (renderStatus: string) => {
+      await db().update(textbookFile).set({ renderStatus }).where(eq(textbookFile.id, found.books[1]!.id));
+      return (await teacher.teacher.textbooks.structure({ id })).problems;
+    };
+    expect(await problems("queued")).toEqual([]);
+    expect(await problems("rendering")).toEqual([]);
+    expect(await problems("failed")).toEqual(["юнит 1, урок 1: Workbook нет в учебнике или её страницы ещё не готовы"]);
   });
 
   it("keep their files through the cleanup, however old", async () => {

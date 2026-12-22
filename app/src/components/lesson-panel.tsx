@@ -447,7 +447,8 @@ function BookControls({
 }) {
   const ready = books.filter((b) => b.pageCount > 0);
   const book = ready.find((b) => b.kind === stage.kind);
-  const at = pageIn(stage, lesson, stage.kind);
+  // As the stage shows it: never past the end of a book replaced by a shorter one (#461).
+  const at = Math.min(pageIn(stage, lesson, stage.kind), book?.pageCount ?? Number.POSITIVE_INFINITY);
   const go = (page: number) => onStage({ ...stage, pages: { ...stage.pages, [stage.kind]: page } });
   const pressed = (on: boolean) => `rounded-control border px-3 py-1.5 text-small ${on ? "border-green-600 bg-green-50 font-semibold" : "border-border"}`;
   return (

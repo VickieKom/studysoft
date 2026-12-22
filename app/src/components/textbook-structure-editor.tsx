@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
-import { BOOK_LABELS, type BookKind } from "@/domain/textbook";
+import { BOOK_KINDS, BOOK_LABELS, type BookKind } from "@/domain/textbook";
 import type { TextbookStructure } from "@/domain/textbook-structure";
 import { Button } from "./button";
 import { routerClient } from "./router-client";
@@ -78,6 +78,7 @@ export function TextbookStructureEditor({
   open: boolean;
   /** The draft's revision as loaded: a draft replaced meanwhile is a conflict. */
   revision: string;
+  /** The books whose pages are ready. A lesson's range in any other is shown too, so it can be cleared (#444). */
   books: BookKind[];
 }) {
   const router = useRouter();
@@ -131,7 +132,7 @@ export function TextbookStructureEditor({
                 <span className="text-small text-text-secondary">Название урока</span>
                 <input value={lesson.title} onChange={(e) => setLesson(u, l, { title: e.target.value })} className={field} />
               </label>
-              {books.map((kind) => (
+              {BOOK_KINDS.filter((kind) => books.includes(kind) || lesson.pages[kind]).map((kind) => (
                 <div key={kind} className="flex flex-wrap items-end gap-2">
                   {(["from", "to"] as const).map((end) => (
                     <label key={end} className="flex flex-col gap-1">
