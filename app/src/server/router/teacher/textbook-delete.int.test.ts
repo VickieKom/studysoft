@@ -166,6 +166,19 @@ describe("deleting a textbook set", () => {
     expect(await remove(id)).toEqual({ ok: true });
   });
 
+  it("is refused while a lesson that ended long ago is not marked; marked in any way, it lets the set go (#483)", async () => {
+    for (const status of ["held", "missed", "cancelled"]) {
+      const { id, lessonId: bookLesson } = await newSet(`Unmarked, then ${status}`);
+      const { studentId, lessonId } = await newStudent("Не отмечен", id);
+      await savePlan(lessonId, bookLesson);
+      await unset(studentId);
+      await db().update(lessonTable).set({ startsAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(lessonTable.id, lessonId));
+      expect(await refusalOf(remove(id))).toMatch(/^Учебник используется — в плане урока: Не отмечен, \d+ \S+$/);
+      await db().update(lessonTable).set({ status }).where(eq(lessonTable.id, lessonId));
+      expect(await remove(id)).toEqual({ ok: true });
+    }
+  });
+
   it("waits for a student being given the set, then names them", async () => {
     const { id } = await newSet("Chosen meanwhile");
     const { studentId } = await newStudent("Выбирает", null);

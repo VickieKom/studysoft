@@ -1,10 +1,12 @@
 // Who uses a textbook set or its video, deleting a set nobody uses (#463) and
 // taking off a video no lesson still to hold needs (#462). A set is in
 // use while a student has it chosen or the plan of a lesson still to hold —
-// approved or the assistant's draft — has a stage from it. Past lessons do not
-// hold it: they keep their book lesson, note and words, written on them, and
-// a stage from the set reads «удалён» (product owner, 2026-12-22).
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+// approved or the assistant's draft — has a stage from it. A lesson is still to
+// hold until it is marked, however long ago it ended: the teacher may yet open
+// and finish it (#483). Marked lessons do not hold the set: they keep their
+// book lesson, note and words, written on them, and a stage
+// from the set reads «удалён» (product owner, 2026-12-22).
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { dayMonthIn } from "../../domain/schedule";
 import type { PlanStage } from "../../domain/lesson-plan";
 import type { StateStage } from "../../domain/lesson-state";
@@ -17,24 +19,18 @@ import { dropMedia, lockedSet, type Tx } from "./textbooks";
 type PlannedLesson = { firstName: string; startsAt: Date };
 
 /**
- * This teacher's lessons still to hold, until an hour after their end, whose
- * plan, draft or lesson going on has a stage `uses` picks: the lesson mode
- * keeps its own stages, which a plan changed since does not follow.
+ * This teacher's lessons still to hold, whatever the clock says, whose plan,
+ * draft or lesson going on has a stage `uses` picks: the lesson mode keeps its
+ * own stages, which a plan changed since does not follow.
  */
-async function lessonsPlanning(tx: Tx, teacherId: string, uses: (stage: PlanStage | StateStage) => boolean, now: Date): Promise<PlannedLesson[]> {
+async function lessonsPlanning(tx: Tx, teacherId: string, uses: (stage: PlanStage | StateStage) => boolean): Promise<PlannedLesson[]> {
   const rows = await tx
     .select({ firstName: student.firstName, startsAt: lesson.startsAt, plan: lessonPlan.plan, draft: lessonPlan.draft, state: lessonState.state })
     .from(lesson)
     .leftJoin(lessonPlan, eq(lessonPlan.lessonId, lesson.id))
     .leftJoin(lessonState, eq(lessonState.lessonId, lesson.id))
     .innerJoin(student, and(eq(student.id, lesson.studentId), isNull(student.deletedAt)))
-    .where(
-      and(
-        eq(lesson.teacherId, teacherId),
-        eq(lesson.status, "scheduled"),
-        sql`${lesson.startsAt} + ${lesson.durationMinutes} * interval '1 minute' + interval '1 hour' > ${now.toISOString()}`,
-      ),
-    )
+    .where(and(eq(lesson.teacherId, teacherId), eq(lesson.status, "scheduled")))
     .orderBy(asc(lesson.startsAt), asc(student.firstName));
   return rows.filter((r) => [r.plan, r.draft, r.state].some((p) => ((p as { stages?: (PlanStage | StateStage)[] } | null)?.stages ?? []).some(uses)));
 }
@@ -50,7 +46,7 @@ const inPlans = (lessons: PlannedLesson[], timeZone: string) =>
  * The blobs are left to the cleanup of unreferenced ones. False when it is
  * not this teacher's set.
  */
-export async function deleteTextbook(db: Database, teacherId: string, textbookId: string, now: Date = new Date()): Promise<true | false | { error: string }> {
+export async function deleteTextbook(db: Database, teacherId: string, textbookId: string): Promise<true | false | { error: string }> {
   const timeZone = await teacherTimeZone(db, teacherId);
   return db.transaction(async (tx) => {
     // Locked first: a student given the set meanwhile is seen below, or finds it gone.
@@ -70,7 +66,6 @@ export async function deleteTextbook(db: Database, teacherId: string, textbookId
       tx,
       teacherId,
       (s) => (s.type === "book" && lessonIds.has(s.lessonId)) || (s.type === "textbook_video" && fileIds.includes(s.fileId)),
-      now,
     );
     const uses = [
       ...(students.length > 0 ? [`выбран у ${students.length === 1 ? "ученика" : "учеников"}: ${students.map((s) => s.firstName).join(", ")}`] : []),
@@ -98,7 +93,7 @@ export async function deleteTextbook(db: Database, teacherId: string, textbookId
  * the plan of a lesson still to hold has it. The answers given under it stay
  * with their lessons. False when it is not a video of this teacher's set.
  */
-export async function removeVideo(db: Database, teacherId: string, textbookId: string, videoId: string, now: Date = new Date()): Promise<boolean | { error: string }> {
+export async function removeVideo(db: Database, teacherId: string, textbookId: string, videoId: string): Promise<boolean | { error: string }> {
   const timeZone = await teacherTimeZone(db, teacherId);
   return db.transaction(async (tx) => {
     // Locked first: a plan being saved holds the student's set, so it is seen below or finds the video gone.
@@ -109,7 +104,7 @@ export async function removeVideo(db: Database, teacherId: string, textbookId: s
       .from(textbookFile)
       .where(and(eq(textbookFile.id, videoId), eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, "video")));
     if (!video) return false;
-    const planned = await lessonsPlanning(tx, teacherId, (s) => s.type === "textbook_video" && s.fileId === videoId, now);
+    const planned = await lessonsPlanning(tx, teacherId, (s) => s.type === "textbook_video" && s.fileId === videoId);
     if (planned.length > 0) return { error: `Видео «${video.name}» стоит ${inPlans(planned, timeZone)}` };
     await tx.delete(textbookVideoAccess).where(eq(textbookVideoAccess.fileId, videoId));
     return dropMedia(tx, own, "video", videoId);
