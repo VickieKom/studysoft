@@ -591,6 +591,21 @@ describe("textbook sets", () => {
     expect((await teacher.teacher.textbooks.get({ id })).books.map((b) => b.kind)).toEqual(["workbook"]);
   });
 
+  it("keep the last book the student sees beside a teacher's book, also when two removals meet (#480)", async () => {
+    const { id } = await twoBooks("Last student book");
+    const teachers = (await upload(teacherHeaders, "book", pdf(1))).body!.file!;
+    await teacher.teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "t.pdf", file: teachers });
+    await rendered(id);
+    const removed = await whileHeld(
+      id,
+      (tx) => dropBook(tx, id, "students_book"),
+      () => teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "workbook" }).catch((e: unknown) => e),
+    );
+    expect(removed).toMatchObject({ code: "BAD_REQUEST", message: "Это последняя книга, которую видит ученик: её можно только заменить" });
+    await teacher.teacher.textbooks.removeBook({ textbookId: id, kind: "teachers_book" });
+    expect((await teacher.teacher.textbooks.get({ id })).books.map((b) => b.kind)).toEqual(["workbook"]);
+  });
+
   it("show no problems of the structure while a book is queued or rendering (#443)", async () => {
     const { id, found } = await twoBooks("Queued book");
     const { revision } = await teacher.teacher.textbooks.structure({ id });

@@ -77,19 +77,19 @@ export function TextbookAddBook({ textbookId, kind }: { textbookId: string; kind
 /**
  * «Заменить» and «Убрать» of a book of the set (#417, any book #461): a new
  * PDF in its place, the structure kept; or the book off the set and its
- * ranges off the lessons, named before the teacher confirms. The only book
- * of a set has no «Убрать».
+ * ranges off the lessons, named before the teacher confirms. A book
+ * that has to stay (`whyBookStays`) has no «Убрать».
  */
 export function TextbookBookActions({
   textbookId,
   kind,
-  only,
+  stays,
   structures,
 }: {
   textbookId: string;
   kind: BookKind;
-  /** The set has no other book. */
-  only: boolean;
+  /** The book can only be replaced. */
+  stays: boolean;
   /** The confirmed structure and the draft: their lessons are named before the book is taken off. */
   structures: (TextbookStructure | null)[];
 }) {
@@ -125,7 +125,7 @@ export function TextbookBookActions({
         <Button type="submit" variant="secondary" disabled={pending}>
           Заменить
         </Button>
-        {!only && (
+        {!stays && (
           <Button variant="secondary" disabled={pending} onClick={remove}>
             Убрать
           </Button>

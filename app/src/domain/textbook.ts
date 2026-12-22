@@ -16,6 +16,17 @@ export function isStageBook(kind: BookKind): kind is StageBookKind {
   return (STAGE_BOOK_KINDS as readonly string[]).includes(kind);
 }
 
+/**
+ * Why a book of a set with these books cannot be taken off, only replaced, or
+ * null when it can: the set's only book (#461), or the last one the student
+ * sees (#480), without which the stage has nothing to show.
+ */
+export function whyBookStays(books: BookKind[], kind: BookKind): string | null {
+  if (books.length === 1) return "Это единственная книга учебника: её можно только заменить";
+  if (isStageBook(kind) && books.filter(isStageBook).length === 1) return "Это последняя книга, которую видит ученик: её можно только заменить";
+  return null;
+}
+
 export const BOOK_LABELS: Record<BookKind, string> = {
   students_book: "Student's Book",
   workbook: "Workbook",
