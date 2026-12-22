@@ -170,6 +170,16 @@ describe("lesson mode", () => {
     }
   });
 
+  it("opens a book stage left on a book since taken off the set on a book that is there (#461)", async () => {
+    const lessonId = await plannedLesson("Книга убрана");
+    const { kept } = await teacher.teacher.lessonMode.open({ lessonId });
+    // The set has no workbook, as after «Убрать».
+    const onWorkbook: LessonState = { ...kept.state, stages: kept.state.stages.map((s) => (s.type === "book" ? { ...s, kind: "workbook", pages: { workbook: 3 } } : s)) };
+    await teacher.teacher.lessonMode.saveState({ lessonId, revision: 1, state: onWorkbook });
+    const stage = (await teacher.teacher.lessonMode.stage({ lessonId })).kept.state.stages[1];
+    expect(stage).toMatchObject({ type: "book", lessonId: lessonIds["1.2"], kind: "students_book" });
+  });
+
   it("refuses a state with a lesson, a material or a track the lesson cannot show", async () => {
     const lessonId = await plannedLesson("Чужие этапы");
     const { kept } = await teacher.teacher.lessonMode.open({ lessonId });

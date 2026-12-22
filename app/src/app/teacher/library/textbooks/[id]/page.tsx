@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { TextbookAddBook, TextbookBookActions } from "@/components/textbook-books";
 import { TextbookStructureEditor } from "@/components/textbook-structure-editor";
 import { TextbookTaskBank } from "@/components/textbook-task-bank";
 import { TextbookTracks } from "@/components/textbook-tracks";
-import { TextbookAddTeachersBook, TextbookRetry, TextbookTeachersBookActions } from "@/components/textbook-upload-form";
-import { BOOK_LABELS, RENDER_LABELS } from "@/domain/textbook";
+import { TextbookRetry } from "@/components/textbook-upload-form";
+import { BOOK_KINDS, BOOK_LABELS, RENDER_LABELS } from "@/domain/textbook";
 import { isNotFound } from "@/server/router";
 import { teacherCaller } from "../../../caller";
 
@@ -74,7 +75,12 @@ export default async function TextbookPage({ params }: Props) {
               {book.status === "done" && <span className="text-small text-text-secondary">{book.pageCount} стр.</span>}
               {book.status === "failed" && <TextbookRetry fileId={book.id} />}
             </div>
-            {book.kind === "teachers_book" && <TextbookTeachersBookActions textbookId={textbook.id} />}
+            <TextbookBookActions
+              textbookId={textbook.id}
+              kind={book.kind}
+              only={textbook.books.length === 1}
+              structures={[structure.structure, structure.draft]}
+            />
             {book.status === "rendering" && <p className="text-small text-text-secondary">Страницы появятся, когда книга будет готова</p>}
             {book.status === "done" && (
               <Pages>
@@ -97,12 +103,12 @@ export default async function TextbookPage({ params }: Props) {
           </section>
         ))}
 
-        {!textbook.books.some((b) => b.kind === "teachers_book") && (
-          <section aria-label="Добавить Teacher's Book" className="flex flex-col gap-3 rounded-card border border-border p-4">
-            <h3 className="font-semibold">{BOOK_LABELS.teachers_book}</h3>
-            <TextbookAddTeachersBook textbookId={textbook.id} />
+        {BOOK_KINDS.filter((kind) => !textbook.books.some((b) => b.kind === kind)).map((kind) => (
+          <section key={kind} aria-label={`Добавить ${BOOK_LABELS[kind]}`} className="flex flex-col gap-3 rounded-card border border-border p-4">
+            <h3 className="font-semibold">{BOOK_LABELS[kind]}</h3>
+            <TextbookAddBook textbookId={textbook.id} kind={kind} />
           </section>
-        )}
+        ))}
 
         <TextbookTracks textbookId={textbook.id} tracks={textbook.tracks} structures={[structure.structure, structure.draft]} />
 

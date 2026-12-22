@@ -3,7 +3,7 @@
 // one as a draft; the teacher corrects and confirms it, or enters it by hand.
 // Only a confirmed structure is used by lessons. Plain data and zod only.
 import { z } from "zod";
-import { BOOK_KINDS } from "./textbook";
+import { BOOK_KINDS, type BookKind } from "./textbook";
 
 export const MAX_UNITS = 60;
 export const MAX_LESSONS_PER_UNIT = 30;
@@ -44,7 +44,7 @@ export type StructureLesson = z.infer<typeof lesson>;
 export const structureLessonSchema = lesson;
 
 /** The structure without its ranges in one book (#417): the book was taken off the set; the rest is unchanged. */
-export function withoutBook(structure: TextbookStructure, kind: (typeof BOOK_KINDS)[number]): TextbookStructure {
+export function withoutBook(structure: TextbookStructure, kind: BookKind): TextbookStructure {
   return {
     units: structure.units.map((u) => ({
       ...u,
@@ -63,10 +63,28 @@ export function withoutTrack(structure: TextbookStructure, track: string): Textb
   };
 }
 
-/** The titles of the lessons that have a track (#460), in order, each once: named before the track is taken off. */
+/** The titles of the lessons `has` picks, in order, each once: named before a file they use is taken off (#460, #461). */
+function lessonTitles(structures: (TextbookStructure | null)[], has: (lesson: StructureLesson) => boolean): string[] {
+  return [...new Set(structures.flatMap((s) => s?.units.flatMap((u) => u.lessons.filter(has).map((l) => l.title)) ?? []))];
+}
+
+/** The lessons that have a track, by name as they keep it. */
 export function lessonsWithTrack(structures: (TextbookStructure | null)[], track: string): string[] {
-  const titles = structures.flatMap((s) => s?.units.flatMap((u) => u.lessons.filter((l) => l.tracks.includes(track)).map((l) => l.title)) ?? []);
-  return [...new Set(titles)];
+  return lessonTitles(structures, (l) => l.tracks.includes(track));
+}
+
+/** The lessons with a page range in a book. */
+export function lessonsWithBook(structures: (TextbookStructure | null)[], kind: BookKind): string[] {
+  return lessonTitles(structures, (l) => l.pages[kind] !== undefined);
+}
+
+/** The most lessons a confirmation names: a whole course would not fit in it. */
+const MAX_NAMED_LESSONS = 15;
+
+/** «1.1, 1.2 и ещё 3»: the lessons as a confirmation names them. */
+export function namedLessons(titles: string[]): string {
+  const more = titles.length - MAX_NAMED_LESSONS;
+  return titles.slice(0, MAX_NAMED_LESSONS).join(", ") + (more > 0 ? ` и ещё ${more}` : "");
 }
 
 /** Who wrote a draft: the assistant, or the teacher saving her own edits. */

@@ -9,14 +9,14 @@ import { bookSourceSchema, MAX_LESSON_TASKS, skippedSchema } from "../../../doma
 import { confirmLessonTasks, readConfirmedTasks, readTaskBank, removeDraftTask, updateConfirmedTask } from "../../library/task-bank";
 import { findLesson, readStructure, saveTeacherStructure, structureProblems } from "../../library/textbook-structure";
 import {
-  addTeachersBook,
+  addBook,
   addTrack,
   createTextbook,
   findTextbook,
   listTextbooks,
-  removeTeachersBook,
+  removeBook,
   removeTrack,
-  replaceTeachersBook,
+  replaceBook,
   retryRender,
 } from "../../library/textbooks";
 import { router, teacherProcedure } from "../core/trpc";
@@ -229,34 +229,36 @@ export const textbooksRouter = router({
       return { ok: true as const };
     }),
 
-  /** «Добавить Teacher's Book» (#414): adds the uploaded teacher's book to a set that has none; its pages are rendered after it. */
-  addTeachersBook: teacherProcedure
-    .input(z.object({ textbookId: z.uuid(), name: fileName, file: z.uuid() }))
+  /** «Добавить» of a book (#414, #461): an uploaded PDF into a set that has none of its kind; its pages are rendered after it. */
+  addBook: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), kind: z.enum(BOOK_KINDS), name: fileName, file: z.uuid() }))
     .output(z.object({ id: z.uuid() }).strict())
     .mutation(async ({ ctx, input }) => {
-      const added = await addTeachersBook(ctx.db, ctx.teacherId, input.textbookId, { name: input.name, file: input.file });
+      const added = await addBook(ctx.db, ctx.teacherId, input.textbookId, input.kind, { name: input.name, file: input.file });
       if (!added) throw notFound();
       if ("error" in added) throw new TRPCError({ code: "BAD_REQUEST", message: added.error });
       return added;
     }),
 
-  /** «Заменить» (#417): a new teacher's book in the place of the set's; the structure is kept, what no longer fits shows as its problems. */
-  replaceTeachersBook: teacherProcedure
-    .input(z.object({ textbookId: z.uuid(), name: fileName, file: z.uuid() }))
+  /** «Заменить» (#417, #461): a new PDF in the place of a book of the set; the structure is kept, what no longer fits shows as its problems. */
+  replaceBook: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), kind: z.enum(BOOK_KINDS), name: fileName, file: z.uuid() }))
     .output(z.object({ id: z.uuid() }).strict())
     .mutation(async ({ ctx, input }) => {
-      const replaced = await replaceTeachersBook(ctx.db, ctx.teacherId, input.textbookId, { name: input.name, file: input.file });
+      const replaced = await replaceBook(ctx.db, ctx.teacherId, input.textbookId, input.kind, { name: input.name, file: input.file });
       if (!replaced) throw notFound();
       if ("error" in replaced) throw new TRPCError({ code: "BAD_REQUEST", message: replaced.error });
       return replaced;
     }),
 
-  /** «Убрать» (#417): the teacher's book off the set, its ranges off the structure and the draft. */
-  removeTeachersBook: teacherProcedure
-    .input(z.object({ textbookId: z.uuid() }))
+  /** «Убрать» (#417, #461): a book off the set, its ranges off the structure and the draft; the only book is refused. */
+  removeBook: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), kind: z.enum(BOOK_KINDS) }))
     .output(z.object({ ok: z.literal(true) }).strict())
     .mutation(async ({ ctx, input }) => {
-      if (!(await removeTeachersBook(ctx.db, ctx.teacherId, input.textbookId))) throw notFound();
+      const removed = await removeBook(ctx.db, ctx.teacherId, input.textbookId, input.kind);
+      if (!removed) throw notFound();
+      if (removed === "last") throw new TRPCError({ code: "BAD_REQUEST", message: "Это единственная книга учебника: её можно только заменить" });
       return { ok: true as const };
     }),
 

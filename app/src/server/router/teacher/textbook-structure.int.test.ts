@@ -138,7 +138,7 @@ describe("a textbook's structure", () => {
 
   it("lists the teacher's book to the assistant, lets it read its pages and save a lesson's range in it (#414, #415)", async () => {
     const { id } = await newTextbook("Teacher's book read set");
-    await teacher.teacher.textbooks.addTeachersBook({ textbookId: id, name: "teachers-book.pdf", file: await upload("book", pdf(3)) });
+    await teacher.teacher.textbooks.addBook({ textbookId: id, kind: "teachers_book", name: "teachers-book.pdf", file: await upload("book", pdf(3)) });
     let listed;
     for (let i = 0; i < 100; i++) {
       listed = (await assistant.agent.listTextbooks()).find((t) => t.id === id)!;

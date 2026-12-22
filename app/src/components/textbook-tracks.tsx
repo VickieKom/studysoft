@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { MAX_TRACKS_BYTES } from "@/domain/textbook";
-import { lessonsWithTrack, type TextbookStructure } from "@/domain/textbook-structure";
+import { lessonsWithTrack, namedLessons, type TextbookStructure } from "@/domain/textbook-structure";
 import { Button } from "./button";
 import { routerClient } from "./router-client";
 import { refusal, shortName, upload } from "./textbook-upload-form";
@@ -75,7 +75,7 @@ export function TextbookTracks({ textbookId, tracks, structures }: Props) {
 
   async function remove(track: Track) {
     const lessons = lessonsWithTrack(structures, track.name);
-    const used = lessons.length > 0 ? ` Он уберётся и из уроков: ${lessons.join(", ")}` : "";
+    const used = lessons.length > 0 ? ` Он уберётся и из уроков: ${namedLessons(lessons)}` : "";
     if (!window.confirm(`Убрать трек «${track.name}»?${used}`)) return;
     setError(null);
     setStatus(null);
