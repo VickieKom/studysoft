@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, db } from "../../db/client";
-import { lesson as lessonTable, lessonPlan, student as studentTable, textbook, textbookFile, textbookLessonTasks, textbookPage, textbookVideoAccess } from "../../db/schema";
+import { homework, lesson as lessonTable, lessonPlan, student as studentTable, textbook, textbookFile, textbookLessonTasks, textbookPage, textbookVideoAccess } from "../../db/schema";
 import { env } from "../../env";
 import { mp3, pdf } from "../../testing/files";
 import { seedTeachers, signedInHeaders } from "../../testing/requests";
@@ -68,8 +68,10 @@ async function refusalOf(call: Promise<unknown>): Promise<string> {
   return error.message;
 }
 
-/** Runs `change` in a transaction, starts `act` before it commits, and answers what `act` gave after. */
-async function whileOpen<T>(change: (tx: Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]) => Promise<unknown>, act: () => Promise<T>): Promise<T> {
+type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
+
+/** Runs `change` in a transaction, starts `act`, runs `more` while `act` waits, commits, and answers what `act` gave. */
+async function whileOpen<T>(change: (tx: Tx) => Promise<unknown>, act: () => Promise<T>, more?: (tx: Tx) => Promise<unknown>): Promise<T> {
   let changed!: () => void;
   let release!: () => void;
   const isChanged = new Promise<void>((resolve) => (changed = resolve));
@@ -78,6 +80,7 @@ async function whileOpen<T>(change: (tx: Parameters<Parameters<ReturnType<typeof
     await change(tx);
     changed();
     await released;
+    await more?.(tx);
   });
   await isChanged;
   const acting = act();
@@ -182,5 +185,22 @@ describe("deleting a textbook set", () => {
     );
     expect(said).toContain("такого урока нет в учебнике ученика");
     expect(await remove(id)).toEqual({ ok: true });
+  });
+
+  it("saves a plan beside the publishing of its homework without a deadlock: the save waits, then finds it published", async () => {
+    const { id, lessonId: bookLesson } = await newSet("Homework meanwhile");
+    const { studentId, lessonId } = await newStudent("С домашкой", id);
+    const [{ teacherId }] = (await db().select({ teacherId: textbook.teacherId }).from(textbook).where(eq(textbook.id, id))) as [{ teacherId: string }];
+    const [draft] = await db().insert(homework).values({ teacherId, studentId, title: "К уроку", document: { version: 1, title: "К уроку", tasks: [] } }).returning({ id: homework.id });
+    // Publishing takes the homework, then the student.
+    const said = await whileOpen(
+      async (tx) => {
+        await tx.select({ id: homework.id }).from(homework).where(eq(homework.id, draft!.id)).for("update");
+        await tx.update(homework).set({ status: "published" }).where(eq(homework.id, draft!.id));
+      },
+      () => refusalOf(teacher.teacher.prep.save({ lessonId, plan: bookPlan(bookLesson), homeworkId: draft!.id, revision: "" })),
+      (tx) => tx.select({ id: studentTable.id }).from(studentTable).where(eq(studentTable.id, studentId)).for("update"),
+    );
+    expect(said).toContain("Домашка к уроку — черновик этого ученика");
   });
 });

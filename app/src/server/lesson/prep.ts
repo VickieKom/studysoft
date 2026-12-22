@@ -343,17 +343,21 @@ type Saved = "saved" | "not_found" | "conflict" | { errors: string[] };
  * Checks a plan and writes it in one transaction holding the student's row
  * (#463): their textbook cannot change between the check and the write, and a
  * set a student has cannot be deleted, so no plan is saved for a deleted set.
+ * The homework prepared for the lesson is held before the student: writing the
+ * plan locks its row, and publishing it takes the two in that order.
  */
 async function checkedPlan(
   db: Database,
   teacherId: string,
   lessonId: string,
   input: unknown,
+  homeworkId: string | null,
   write: (tx: Tx, studentId: string, plan: LessonPlan) => Promise<Saved>,
 ): Promise<Saved> {
   return db.transaction(async (tx) => {
     const found = await ownLesson(tx, teacherId, lessonId);
     if (!found) return "not_found";
+    if (homeworkId) await tx.select({ id: homework.id }).from(homework).where(and(eq(homework.id, homeworkId), eq(homework.teacherId, teacherId))).for("share");
     await tx.select({ id: student.id }).from(student).where(eq(student.id, found.studentId)).for("share");
     const checked = await checkPlan(tx, teacherId, found.studentId, input);
     if (!checked.ok) return { errors: checked.errors };
@@ -375,7 +379,7 @@ export async function savePlan(
   homeworkId: string | null,
   revision: string,
 ): Promise<Saved> {
-  return checkedPlan(db, teacherId, lessonId, input, async (tx, studentId, plan) => {
+  return checkedPlan(db, teacherId, lessonId, input, homeworkId, async (tx, studentId, plan) => {
     if (homeworkId) {
       const [draft] = await tx
         .select({ id: homework.id })
@@ -399,7 +403,7 @@ export async function savePlan(
 
 /** The assistant's plan for a lesson, kept as a draft beside the approved plan until the teacher approves it. */
 export async function saveAssistantPlan(db: Database, teacherId: string, lessonId: string, input: unknown): Promise<Saved> {
-  return checkedPlan(db, teacherId, lessonId, input, async (tx, _studentId, plan) => {
+  return checkedPlan(db, teacherId, lessonId, input, null, async (tx, _studentId, plan) => {
     await tx
       .insert(lessonPlan)
       .values({ lessonId, teacherId, draft: plan })
