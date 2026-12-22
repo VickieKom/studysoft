@@ -252,14 +252,14 @@ export const textbooksRouter = router({
       return replaced;
     }),
 
-  /** «Убрать» (#417, #461): a book off the set, its ranges off the structure and the draft; the only book is refused. */
+  /** «Убрать» (#417, #461): a book off the set, its ranges off the structure and the draft; the only book and the last one the student sees (#480) are refused. */
   removeBook: teacherProcedure
     .input(z.object({ textbookId: z.uuid(), kind: z.enum(BOOK_KINDS) }))
     .output(z.object({ ok: z.literal(true) }).strict())
     .mutation(async ({ ctx, input }) => {
       const removed = await removeBook(ctx.db, ctx.teacherId, input.textbookId, input.kind);
       if (!removed) throw notFound();
-      if (removed === "last") throw new TRPCError({ code: "BAD_REQUEST", message: "Это единственная книга учебника: её можно только заменить" });
+      if (typeof removed === "object") throw new TRPCError({ code: "BAD_REQUEST", message: removed.error });
       return { ok: true as const };
     }),
 

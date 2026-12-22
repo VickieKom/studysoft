@@ -11,7 +11,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
-import { BOOK_KINDS, BOOK_LABELS, type BookKind, MAX_TEXTBOOK_VIDEOS, MAX_TRACKS, MAX_TRACKS_BYTES, type RenderStatus } from "../../domain/textbook";
+import { BOOK_KINDS, BOOK_LABELS, type BookKind, MAX_TEXTBOOK_VIDEOS, MAX_TRACKS, MAX_TRACKS_BYTES, type RenderStatus, whyBookStays } from "../../domain/textbook";
 import { openBlob, saveBlob } from "../blob/store";
 import type { Database } from "../db/client";
 import { blob, textbook, textbookFile, textbookPage } from "../db/schema";
@@ -252,11 +252,12 @@ export async function replaceBook(
 /**
  * «Убрать» (#417, any book #461): takes a book off the set, and its ranges
  * off the confirmed structure and the draft at once, the rest of them
- * unchanged (product owner, 2026-11-26). A set's only book stays (product
- * owner, 2026-12-22): "last". False when it is not this teacher's set or it
- * has no such book.
+ * unchanged (product owner, 2026-11-26). Refused, with the message why, for a
+ * set's only book and the last one the student sees (`whyBookStays`, product
+ * owner, 2026-12-22). False when it is not this teacher's set or it has no
+ * such book.
  */
-export async function removeBook(db: Database, teacherId: string, textbookId: string, kind: BookKind): Promise<boolean | "last"> {
+export async function removeBook(db: Database, teacherId: string, textbookId: string, kind: BookKind): Promise<boolean | { error: string }> {
   return db.transaction(async (tx) => {
     // Locked first, so two removals at once cannot each count the other's book as the one left.
     const [own] = await tx
@@ -270,7 +271,8 @@ export async function removeBook(db: Database, teacherId: string, textbookId: st
       .from(textbookFile)
       .where(and(eq(textbookFile.textbookId, textbookId), inArray(textbookFile.kind, BOOK_KINDS)));
     if (!books.some((b) => b.kind === kind)) return false;
-    if (books.length === 1) return "last";
+    const error = whyBookStays(books.map((b) => b.kind as BookKind), kind);
+    if (error) return { error };
     await dropBook(tx, textbookId, kind);
     const strip = (s: unknown) => (s ? withoutBook(s as TextbookStructure, kind) : null);
     await tx.update(textbook).set({ structure: strip(own.structure), structureDraft: strip(own.draft) }).where(eq(textbook.id, textbookId));

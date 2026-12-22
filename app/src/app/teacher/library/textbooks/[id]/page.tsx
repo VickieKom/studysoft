@@ -7,7 +7,7 @@ import { TextbookTracks, TextbookVideos } from "@/components/textbook-media";
 import { TextbookStructureEditor } from "@/components/textbook-structure-editor";
 import { TextbookTaskBank } from "@/components/textbook-task-bank";
 import { TextbookRetry } from "@/components/textbook-upload-form";
-import { BOOK_KINDS, BOOK_LABELS, RENDER_LABELS } from "@/domain/textbook";
+import { BOOK_KINDS, BOOK_LABELS, RENDER_LABELS, whyBookStays } from "@/domain/textbook";
 import { isNotFound } from "@/server/router";
 import { teacherCaller } from "../../../caller";
 
@@ -79,7 +79,7 @@ export default async function TextbookPage({ params }: Props) {
             <TextbookBookActions
               textbookId={textbook.id}
               kind={book.kind}
-              only={textbook.books.length === 1}
+              stays={whyBookStays(textbook.books.map((b) => b.kind), book.kind) !== null}
               structures={[structure.structure, structure.draft]}
             />
             {book.status === "rendering" && <p className="text-small text-text-secondary">Страницы появятся, когда книга будет готова</p>}
