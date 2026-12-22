@@ -10,7 +10,7 @@ import { confirmLessonTasks, readConfirmedTasks, readTaskBank, removeDraftTask, 
 import { findLesson, readStructure, saveTeacherStructure, structureProblems } from "../../library/textbook-structure";
 import {
   addBook,
-  addTrack,
+  addMedia,
   createTextbook,
   findTextbook,
   listTextbooks,
@@ -19,7 +19,7 @@ import {
   replaceBook,
   retryRender,
 } from "../../library/textbooks";
-import { deleteTextbook } from "../../library/textbook-use";
+import { deleteTextbook, removeVideo } from "../../library/textbook-use";
 import { router, teacherProcedure } from "../core/trpc";
 
 const notFound = () => new TRPCError({ code: "NOT_FOUND" });
@@ -268,7 +268,7 @@ export const textbooksRouter = router({
     .input(z.object({ textbookId: z.uuid(), name: fileName, file: z.uuid() }))
     .output(z.object({ added: z.boolean() }).strict())
     .mutation(async ({ ctx, input }) => {
-      const added = await addTrack(ctx.db, ctx.teacherId, input.textbookId, { name: input.name, file: input.file });
+      const added = await addMedia(ctx.db, ctx.teacherId, input.textbookId, "track", { name: input.name, file: input.file });
       if (!added) throw notFound();
       if (typeof added === "object") throw new TRPCError({ code: "BAD_REQUEST", message: added.error });
       return { added: added === "added" };
@@ -280,6 +280,28 @@ export const textbooksRouter = router({
     .output(z.object({ ok: z.literal(true) }).strict())
     .mutation(async ({ ctx, input }) => {
       if (!(await removeTrack(ctx.db, ctx.teacherId, input.textbookId, input.trackId))) throw notFound();
+      return { ok: true as const };
+    }),
+
+  /** «Добавить видео» (#462): one uploaded video; `added` is false when the set has one of this name. */
+  addVideo: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), name: fileName, file: z.uuid() }))
+    .output(z.object({ added: z.boolean() }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const added = await addMedia(ctx.db, ctx.teacherId, input.textbookId, "video", { name: input.name, file: input.file });
+      if (!added) throw notFound();
+      if (typeof added === "object") throw new TRPCError({ code: "BAD_REQUEST", message: added.error });
+      return { added: added === "added" };
+    }),
+
+  /** «Убрать» of a video (#462): off the set, its lessons and the students' pages; refused while an upcoming plan has it. */
+  removeVideo: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), videoId: z.uuid() }))
+    .output(z.object({ ok: z.literal(true) }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const removed = await removeVideo(ctx.db, ctx.teacherId, input.textbookId, input.videoId);
+      if (!removed) throw notFound();
+      if (typeof removed === "object") throw new TRPCError({ code: "BAD_REQUEST", message: removed.error });
       return { ok: true as const };
     }),
 

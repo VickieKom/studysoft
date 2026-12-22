@@ -63,6 +63,16 @@ export function withoutTrack(structure: TextbookStructure, track: string): Textb
   };
 }
 
+/** The same structure with a video's name taken off every lesson (#462). */
+export function withoutVideo(structure: TextbookStructure, video: string): TextbookStructure {
+  return {
+    units: structure.units.map((u) => ({
+      ...u,
+      lessons: u.lessons.map((l) => (l.videos ? { ...l, videos: l.videos.filter((v) => v !== video) } : l)),
+    })),
+  };
+}
+
 /** The titles of the lessons `has` picks, in order, each once: named before a file they use is taken off (#460, #461). */
 function lessonTitles(structures: (TextbookStructure | null)[], has: (lesson: StructureLesson) => boolean): string[] {
   return [...new Set(structures.flatMap((s) => s?.units.flatMap((u) => u.lessons.filter(has).map((l) => l.title)) ?? []))];
@@ -71,6 +81,11 @@ function lessonTitles(structures: (TextbookStructure | null)[], has: (lesson: St
 /** The lessons that have a track, by name as they keep it. */
 export function lessonsWithTrack(structures: (TextbookStructure | null)[], track: string): string[] {
   return lessonTitles(structures, (l) => l.tracks.includes(track));
+}
+
+/** The lessons that have a video, by name as they keep it. */
+export function lessonsWithVideo(structures: (TextbookStructure | null)[], video: string): string[] {
+  return lessonTitles(structures, (l) => l.videos?.includes(video) ?? false);
 }
 
 /** The lessons with a page range in a book. */

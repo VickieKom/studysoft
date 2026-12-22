@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { TextbookAddBook, TextbookBookActions } from "@/components/textbook-books";
 import { TextbookDelete } from "@/components/textbook-delete";
+import { TextbookTracks, TextbookVideos } from "@/components/textbook-media";
 import { TextbookStructureEditor } from "@/components/textbook-structure-editor";
 import { TextbookTaskBank } from "@/components/textbook-task-bank";
-import { TextbookTracks } from "@/components/textbook-tracks";
 import { TextbookRetry } from "@/components/textbook-upload-form";
 import { BOOK_KINDS, BOOK_LABELS, RENDER_LABELS } from "@/domain/textbook";
 import { isNotFound } from "@/server/router";
@@ -113,23 +113,7 @@ export default async function TextbookPage({ params }: Props) {
 
         <TextbookTracks textbookId={textbook.id} tracks={textbook.tracks} structures={[structure.structure, structure.draft]} />
 
-        {textbook.videos.length > 0 && (
-          <section aria-label="Видео учебника" className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <h3 className="font-semibold">Видео</h3>
-              <span className="text-small text-text-secondary">{textbook.videos.length}</span>
-            </div>
-            <ul aria-label="Видео" className="flex flex-col gap-3">
-              {textbook.videos.map((video) => (
-                <li key={video.id} className="flex flex-col gap-2">
-                  <span className="font-semibold">{video.name}</span>
-                  {/* biome-ignore lint/a11y/useMediaCaption: a textbook's video comes without captions */}
-                  <video controls playsInline preload="metadata" src={`/api/files/textbooks/${video.id}`} className="w-full max-w-xl rounded-card border border-border bg-black" />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <TextbookVideos textbookId={textbook.id} videos={textbook.videos} structures={[structure.structure, structure.draft]} />
       </section>
 
       <section aria-label="Структура" className="flex flex-col gap-3 rounded-card border border-border p-4">

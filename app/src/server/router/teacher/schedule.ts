@@ -22,11 +22,19 @@ import {
   weekLessons,
 } from "../../schedule/schedule";
 import { followIntroLesson } from "../../crm/requests";
+import { answersByLesson } from "../../library/video-answers";
 import { router, teacherProcedure } from "../core/trpc";
 
 // The schedule (#80). Teacher procedures only; times go out as moments (ISO)
 // with both time zones, and the screens show them.
 
+const videoAnswers = z
+  .object({
+    id: z.uuid(),
+    title: z.string(),
+    tasks: z.array(z.object({ prompt: z.string(), answer: z.string().nullable(), verdict: z.boolean().nullable() }).strict()),
+  })
+  .strict();
 const notFound = () => new TRPCError({ code: "NOT_FOUND" });
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const duration = z.union(DURATIONS.map((d) => z.literal(d)) as [z.ZodLiteral<45>, z.ZodLiteral<60>, z.ZodLiteral<90>]);
@@ -247,14 +255,18 @@ export const scheduleRouter = router({
             kind: z.enum(["regular", "intro"]),
             movedFrom: z.iso.datetime().nullable(),
             ...markOutput,
+            // What the student answered under the lesson's videos (#462), the video itself perhaps gone.
+            videoAnswers: z.array(videoAnswers),
           })
           .strict(),
       ),
     )
     .query(async ({ ctx, input }) => {
       if (!(await findStudent(ctx.db, ctx.teacherId, input.studentId))) throw notFound();
+      const answered = await answersByLesson(ctx.db, ctx.teacherId, input.studentId);
       return (await lessonHistory(ctx.db, ctx.teacherId, input.studentId)).map((l) => ({
         ...l,
+        videoAnswers: answered.get(l.id) ?? [],
         startsAt: l.startsAt.toISOString(),
         movedFrom: l.movedFrom?.toISOString() ?? null,
         kind: l.kind === "intro" ? ("intro" as const) : ("regular" as const),
