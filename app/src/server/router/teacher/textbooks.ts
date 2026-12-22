@@ -19,6 +19,7 @@ import {
   replaceBook,
   retryRender,
 } from "../../library/textbooks";
+import { deleteTextbook } from "../../library/textbook-use";
 import { router, teacherProcedure } from "../core/trpc";
 
 const notFound = () => new TRPCError({ code: "NOT_FOUND" });
@@ -279,6 +280,17 @@ export const textbooksRouter = router({
     .output(z.object({ ok: z.literal(true) }).strict())
     .mutation(async ({ ctx, input }) => {
       if (!(await removeTrack(ctx.db, ctx.teacherId, input.textbookId, input.trackId))) throw notFound();
+      return { ok: true as const };
+    }),
+
+  /** «Удалить учебник» (#463): the set and everything in it; refused while a student or an upcoming plan uses it. */
+  delete: teacherProcedure
+    .input(z.object({ id: z.uuid() }))
+    .output(z.object({ ok: z.literal(true) }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const deleted = await deleteTextbook(ctx.db, ctx.teacherId, input.id);
+      if (!deleted) throw notFound();
+      if (typeof deleted === "object") throw new TRPCError({ code: "BAD_REQUEST", message: deleted.error });
       return { ok: true as const };
     }),
 

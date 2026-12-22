@@ -9,6 +9,7 @@ import { CANDIDATE_STATUS } from "../../domain/student";
 import { type LessonPlan, lessonPlanSchema, STAGE_MATERIAL_KINDS, withWaitingHomework } from "../../domain/lesson-plan";
 import type { TextbookStructure } from "../../domain/textbook-structure";
 import type { Database } from "../db/client";
+import type { Tx } from "../library/textbooks";
 import { openedFromLesson, stageFits, textbookLessonVideos } from "../library/textbook-videos";
 import { homework, lesson, lessonPlan, libraryMaterial, student, textbook } from "../db/schema";
 import { studentHomeworkIds, waitingHomework } from "./homework";
@@ -24,7 +25,7 @@ export function orderedLessons(structure: TextbookStructure | null): { id: strin
 }
 
 /** A student of this teacher with their textbook's confirmed structure, or null. */
-export async function studentWithTextbook(db: Database, teacherId: string, studentId: string) {
+export async function studentWithTextbook(db: Database | Tx, teacherId: string, studentId: string) {
   const [row] = await db
     .select({
       id: student.id,
@@ -171,7 +172,7 @@ export async function onIntroCard(db: Database, teacherId: string, lessonId: str
 }
 
 /** A lesson of this teacher still to hold, with its student. */
-export async function ownLesson(db: Database, teacherId: string, lessonId: string) {
+export async function ownLesson(db: Database | Tx, teacherId: string, lessonId: string) {
   const [row] = await db
     .select({ id: lesson.id, studentId: lesson.studentId, startsAt: lesson.startsAt, durationMinutes: lesson.durationMinutes })
     .from(lesson)
@@ -181,7 +182,7 @@ export async function ownLesson(db: Database, teacherId: string, lessonId: strin
 }
 
 /** The materials a plan may take: this teacher's warm-ups, games and videos. */
-export async function stageMaterials(db: Database, teacherId: string) {
+export async function stageMaterials(db: Database | Tx, teacherId: string) {
   return db
     .select({ id: libraryMaterial.id, kind: libraryMaterial.kind, title: libraryMaterial.title, level: libraryMaterial.level, topics: libraryMaterial.topics })
     .from(libraryMaterial)
@@ -191,7 +192,7 @@ export async function stageMaterials(db: Database, teacherId: string) {
 
 /** The plan checked against the student's textbook and this teacher's library: the plan, or the problems in words. */
 async function checkPlan(
-  db: Database,
+  db: Tx,
   teacherId: string,
   studentId: string,
   input: unknown,
@@ -339,6 +340,32 @@ async function prepMaterials(db: Database, teacherId: string, studentId: string)
 type Saved = "saved" | "not_found" | "conflict" | { errors: string[] };
 
 /**
+ * Checks a plan and writes it in one transaction holding the student's row
+ * (#463): their textbook cannot change between the check and the write, and a
+ * set a student has cannot be deleted, so no plan is saved for a deleted set.
+ * The homework prepared for the lesson is held before the student: writing the
+ * plan locks its row, and publishing it takes the two in that order.
+ */
+async function checkedPlan(
+  db: Database,
+  teacherId: string,
+  lessonId: string,
+  input: unknown,
+  homeworkId: string | null,
+  write: (tx: Tx, studentId: string, plan: LessonPlan) => Promise<Saved>,
+): Promise<Saved> {
+  return db.transaction(async (tx) => {
+    const found = await ownLesson(tx, teacherId, lessonId);
+    if (!found) return "not_found";
+    if (homeworkId) await tx.select({ id: homework.id }).from(homework).where(and(eq(homework.id, homeworkId), eq(homework.teacherId, teacherId))).for("share");
+    await tx.select({ id: student.id }).from(student).where(eq(student.id, found.studentId)).for("share");
+    const checked = await checkPlan(tx, teacherId, found.studentId, input);
+    if (!checked.ok) return { errors: checked.errors };
+    return write(tx, found.studentId, checked.plan);
+  });
+}
+
+/**
  * The teacher saves or approves a plan, with the homework draft prepared for
  * the lesson (or none): the lesson is «подготовлен», the assistant's draft
  * cleared. Refused as a conflict when the draft changed since her page
@@ -352,44 +379,40 @@ export async function savePlan(
   homeworkId: string | null,
   revision: string,
 ): Promise<Saved> {
-  const found = await ownLesson(db, teacherId, lessonId);
-  if (!found) return "not_found";
-  const checked = await checkPlan(db, teacherId, found.studentId, input);
-  if (!checked.ok) return { errors: checked.errors };
-  if (homeworkId) {
-    const [draft] = await db
-      .select({ id: homework.id })
-      .from(homework)
-      .where(and(eq(homework.id, homeworkId), eq(homework.teacherId, teacherId), eq(homework.studentId, found.studentId), eq(homework.status, "draft")));
-    if (!draft) return { errors: ["Домашка к уроку — черновик этого ученика"] };
-  }
-  const expected = revision === "" ? sql`md5('')` : sql`${revision}`;
-  const rows = await db
-    .insert(lessonPlan)
-    .values({ lessonId, teacherId, plan: checked.plan, draft: null, homeworkId })
-    .onConflictDoUpdate({
-      target: lessonPlan.lessonId,
-      set: { plan: checked.plan, draft: null, homeworkId, updatedAt: sql`now()` },
-      setWhere: and(eq(lessonPlan.teacherId, teacherId), sql`${draftRevision} = ${expected}`),
-    })
-    .returning({ lessonId: lessonPlan.lessonId });
-  return rows.length > 0 ? "saved" : "conflict";
+  return checkedPlan(db, teacherId, lessonId, input, homeworkId, async (tx, studentId, plan) => {
+    if (homeworkId) {
+      const [draft] = await tx
+        .select({ id: homework.id })
+        .from(homework)
+        .where(and(eq(homework.id, homeworkId), eq(homework.teacherId, teacherId), eq(homework.studentId, studentId), eq(homework.status, "draft")));
+      if (!draft) return { errors: ["Домашка к уроку — черновик этого ученика"] };
+    }
+    const expected = revision === "" ? sql`md5('')` : sql`${revision}`;
+    const rows = await tx
+      .insert(lessonPlan)
+      .values({ lessonId, teacherId, plan, draft: null, homeworkId })
+      .onConflictDoUpdate({
+        target: lessonPlan.lessonId,
+        set: { plan, draft: null, homeworkId, updatedAt: sql`now()` },
+        setWhere: and(eq(lessonPlan.teacherId, teacherId), sql`${draftRevision} = ${expected}`),
+      })
+      .returning({ lessonId: lessonPlan.lessonId });
+    return rows.length > 0 ? "saved" : "conflict";
+  });
 }
 
 /** The assistant's plan for a lesson, kept as a draft beside the approved plan until the teacher approves it. */
 export async function saveAssistantPlan(db: Database, teacherId: string, lessonId: string, input: unknown): Promise<Saved> {
-  const found = await ownLesson(db, teacherId, lessonId);
-  if (!found) return "not_found";
-  const checked = await checkPlan(db, teacherId, found.studentId, input);
-  if (!checked.ok) return { errors: checked.errors };
-  await db
-    .insert(lessonPlan)
-    .values({ lessonId, teacherId, draft: checked.plan })
-    // `updated_at` stays the teacher's last save: a homework submitted after it is still added at launch (#153).
-    .onConflictDoUpdate({
-      target: lessonPlan.lessonId,
-      set: { draft: checked.plan, updatedAt: sql`${lessonPlan.updatedAt}` },
-      setWhere: eq(lessonPlan.teacherId, teacherId),
-    });
-  return "saved";
+  return checkedPlan(db, teacherId, lessonId, input, null, async (tx, _studentId, plan) => {
+    await tx
+      .insert(lessonPlan)
+      .values({ lessonId, teacherId, draft: plan })
+      // `updated_at` stays the teacher's last save: a homework submitted after it is still added at launch (#153).
+      .onConflictDoUpdate({
+        target: lessonPlan.lessonId,
+        set: { draft: plan, updatedAt: sql`${lessonPlan.updatedAt}` },
+        setWhere: eq(lessonPlan.teacherId, teacherId),
+      });
+    return "saved";
+  });
 }

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { TextbookAddBook, TextbookBookActions } from "@/components/textbook-books";
+import { TextbookDelete } from "@/components/textbook-delete";
 import { TextbookStructureEditor } from "@/components/textbook-structure-editor";
 import { TextbookTaskBank } from "@/components/textbook-task-bank";
 import { TextbookTracks } from "@/components/textbook-tracks";
@@ -186,6 +187,8 @@ export default async function TextbookPage({ params }: Props) {
       </section>
 
       <TextbookTaskBank textbookId={textbook.id} lessons={bank} />
+
+      <TextbookDelete textbookId={textbook.id} title={textbook.title} />
     </main>
   );
 }

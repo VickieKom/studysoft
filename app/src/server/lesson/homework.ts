@@ -43,7 +43,7 @@ export async function waitingHomework(db: Database, teacherId: string, studentId
 }
 
 /** Which of these homework ids are the student's own: a homework stage may name only those. */
-export async function studentHomeworkIds(db: Database, teacherId: string, studentId: string, ids: string[]): Promise<Set<string>> {
+export async function studentHomeworkIds(db: Pick<Database, "select">, teacherId: string, studentId: string, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const rows = await db
     .select({ id: homework.id })
