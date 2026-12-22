@@ -7,6 +7,7 @@ import { MAX_TRACKS_BYTES } from "@/domain/textbook";
 import { lessonsWithTrack, lessonsWithVideo, namedLessons, type TextbookStructure } from "@/domain/textbook-structure";
 import { Button } from "./button";
 import { routerClient } from "./router-client";
+import { takenOffFrom, useUnsaved } from "./textbook-unsaved";
 import { isFull, refusal, shortName, upload } from "./textbook-upload-form";
 
 type Media = { id: string; name: string };
@@ -69,6 +70,7 @@ function chosenOnce(files: File[]): File[] {
 function useMedia(kind: keyof typeof KINDS, { textbookId, structures }: Props, media: Media[]) {
   const words = KINDS[kind];
   const router = useRouter();
+  const unsavedRef = useUnsaved();
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,14 +120,19 @@ function useMedia(kind: keyof typeof KINDS, { textbookId, structures }: Props, m
   }
 
   async function remove(file: Media) {
-    const lessons = words.lessonsWith(structures, file.name);
-    const used = lessons.length > 0 ? ` ${words.it} уберётся и из уроков: ${namedLessons(lessons)}` : "";
+    const used = takenOffFrom(
+      structures,
+      unsavedRef.current,
+      (of) => words.lessonsWith(of, file.name),
+      (lessons) => `${words.it} уберётся и из уроков: ${namedLessons(lessons)}`,
+    );
     if (!window.confirm(`Убрать ${words.one} «${file.name}»?${used}`)) return;
     setError(null);
     setStatus(null);
     setPending(true);
     try {
       await words.takeOff(textbookId, file.id);
+      unsavedRef.current?.without({ kind, name: file.name });
       router.refresh();
     } catch (caught) {
       setError(refusal(caught) ?? `Не получилось убрать «${file.name}». Попробуйте ещё раз`);

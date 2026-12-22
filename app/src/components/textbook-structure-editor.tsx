@@ -1,17 +1,23 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { BOOK_KINDS, BOOK_LABELS, type BookKind } from "@/domain/textbook";
 import type { TextbookStructure } from "@/domain/textbook-structure";
 import { Button } from "./button";
 import { routerClient } from "./router-client";
+import { type SetFile, useUnsaved } from "./textbook-unsaved";
 
 type Range = { from: string; to: string };
 type LessonForm = { id?: string; title: string; pages: Partial<Record<BookKind, Range>>; tracks: string; videos: string; words: string };
 type UnitForm = { id?: string; title: string; lessons: LessonForm[] };
 
 const field = "rounded-control border border-border bg-bg px-3 py-2";
+const list = (value: string, separator: RegExp) =>
+  value
+    .split(separator)
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
 const blankLesson = (): LessonForm => ({ title: "", pages: {}, tracks: "", videos: "", words: "" });
 
 function toForm(structure: TextbookStructure): UnitForm[] {
@@ -33,11 +39,6 @@ function toForm(structure: TextbookStructure): UnitForm[] {
 
 /** The form as the structure the platform checks; empty fields are left out, so the server names what is missing. */
 function fromForm(units: UnitForm[]): unknown {
-  const list = (value: string, separator: RegExp) =>
-    value
-      .split(separator)
-      .map((item) => item.trim())
-      .filter((item) => item !== "");
   return {
     units: units.map((unit) => ({
       ...(unit.id ? { id: unit.id } : {}),
@@ -56,6 +57,22 @@ function fromForm(units: UnitForm[]): unknown {
       })),
     })),
   };
+}
+
+/** What the form starts from: the structure's lessons, or one blank unit. */
+const startForm = (start: TextbookStructure | null): UnitForm[] => (start ? toForm(start) : [{ title: "", lessons: [blankLesson()] }]);
+
+/** The form without a file taken off the set (#468); what else is typed stays as it is. */
+function formWithout(units: UnitForm[], { kind, name }: SetFile): UnitForm[] {
+  const drop = (value: string) => (list(value, /,/).includes(name) ? list(value, /,/).filter((item) => item !== name).join(", ") : value);
+  return units.map((unit) => ({
+    ...unit,
+    lessons: unit.lessons.map((lesson) => {
+      if (kind === "track") return { ...lesson, tracks: drop(lesson.tracks) };
+      if (kind === "video") return { ...lesson, videos: drop(lesson.videos) };
+      return { ...lesson, pages: { ...lesson.pages, [name]: undefined } };
+    }),
+  }));
 }
 
 /**
@@ -86,13 +103,23 @@ export function TextbookStructureEditor({
   const [units, setUnits] = useState<UnitForm[] | null>(open && start ? toForm(start) : null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const unsavedRef = useUnsaved();
+  useEffect(() => {
+    const edited = units !== null && JSON.stringify(units) !== JSON.stringify(startForm(start));
+    unsavedRef.current = edited
+      ? { structure: fromForm(units) as TextbookStructure, without: (file) => setUnits((now) => now && formWithout(now, file)) }
+      : null;
+    return () => {
+      unsavedRef.current = null;
+    };
+  }, [units, start, unsavedRef]);
 
   if (!units) {
     return (
       <Button
         variant="secondary"
         className="self-start"
-        onClick={() => setUnits(start ? toForm(start) : [{ title: "", lessons: [blankLesson()] }])}
+        onClick={() => setUnits(startForm(start))}
       >
         {start ? "Изменить" : "Разметить вручную"}
       </Button>
