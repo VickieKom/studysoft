@@ -53,6 +53,22 @@ export function withoutBook(structure: TextbookStructure, kind: (typeof BOOK_KIN
   };
 }
 
+/** The structure without one track (#460), by name as the lessons keep it: the track was taken off the set; the rest is unchanged. */
+export function withoutTrack(structure: TextbookStructure, track: string): TextbookStructure {
+  return {
+    units: structure.units.map((u) => ({
+      ...u,
+      lessons: u.lessons.map((l) => ({ ...l, tracks: l.tracks.filter((t) => t !== track) })),
+    })),
+  };
+}
+
+/** The titles of the lessons that have a track (#460), in order, each once: named before the track is taken off. */
+export function lessonsWithTrack(structures: (TextbookStructure | null)[], track: string): string[] {
+  const titles = structures.flatMap((s) => s?.units.flatMap((u) => u.lessons.filter((l) => l.tracks.includes(track)).map((l) => l.title)) ?? []);
+  return [...new Set(titles)];
+}
+
 /** Who wrote a draft: the assistant, or the teacher saving her own edits. */
 export const DRAFT_AUTHORS = ["assistant", "teacher"] as const;
 export type DraftAuthor = (typeof DRAFT_AUTHORS)[number];

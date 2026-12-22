@@ -12,7 +12,7 @@ import { routerClient } from "./router-client";
 class Refused extends Error {}
 
 /** Sends a book or a track to the upload address as it is read from disk (#156) and returns its id. */
-async function upload(file: File, kind: "book" | "track" | "video"): Promise<string> {
+export async function upload(file: File, kind: "book" | "track" | "video"): Promise<string> {
   const response = await fetch(`/api/files/textbooks?kind=${kind}`, {
     method: "PUT",
     headers: { "Content-Type": file.type || "application/octet-stream" },
@@ -24,7 +24,13 @@ async function upload(file: File, kind: "book" | "track" | "video"): Promise<str
 }
 
 /** A file's name without its folder and extension: «1-01» for «Tracks/1-01.mp3». */
-const shortName = (file: File) => file.name.replace(/\.[^.]+$/, "");
+export const shortName = (file: File) => file.name.replace(/\.[^.]+$/, "");
+
+/** What the server said to the teacher about a refused file, or null when the upload just failed. */
+export function refusal(caught: unknown): string | null {
+  const isOwn = caught instanceof Refused || (caught as { data?: { code?: string } })?.data?.code === "BAD_REQUEST";
+  return (isOwn && (caught as { message?: string })?.message) || null;
+}
 
 const field = "rounded-control border border-border bg-bg px-3 py-2";
 
@@ -130,7 +136,7 @@ export function TextbookUploadForm() {
           accept="audio/*,.mp3,.m4a,.wav,.ogg"
           onChange={(e) => setTracks([...(e.target.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })))}
         />
-        <span className="text-caption text-text-muted">Выделите все файлы в папке с треками. MP3, M4A, WAV или OGG, вместе до 500 МБ</span>
+        <span className="text-caption text-text-muted">Выделите все файлы в папке с треками. Из других папок добавите на странице учебника. MP3, M4A, WAV или OGG, вместе до 500 МБ</span>
       </div>
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-videos`} className="text-small text-text-secondary">

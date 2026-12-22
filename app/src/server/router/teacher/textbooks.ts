@@ -8,7 +8,17 @@ import { studentTaskSchema } from "../../../domain/student-task-schema";
 import { bookSourceSchema, MAX_LESSON_TASKS, skippedSchema } from "../../../domain/task-bank";
 import { confirmLessonTasks, readConfirmedTasks, readTaskBank, removeDraftTask, updateConfirmedTask } from "../../library/task-bank";
 import { findLesson, readStructure, saveTeacherStructure, structureProblems } from "../../library/textbook-structure";
-import { addTeachersBook, createTextbook, findTextbook, listTextbooks, removeTeachersBook, replaceTeachersBook, retryRender } from "../../library/textbooks";
+import {
+  addTeachersBook,
+  addTrack,
+  createTextbook,
+  findTextbook,
+  listTextbooks,
+  removeTeachersBook,
+  removeTrack,
+  replaceTeachersBook,
+  retryRender,
+} from "../../library/textbooks";
 import { router, teacherProcedure } from "../core/trpc";
 
 const notFound = () => new TRPCError({ code: "NOT_FOUND" });
@@ -247,6 +257,26 @@ export const textbooksRouter = router({
     .output(z.object({ ok: z.literal(true) }).strict())
     .mutation(async ({ ctx, input }) => {
       if (!(await removeTeachersBook(ctx.db, ctx.teacherId, input.textbookId))) throw notFound();
+      return { ok: true as const };
+    }),
+
+  /** «Добавить треки» (#460): one uploaded track into the set; a name the set already has adds nothing. */
+  addTrack: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), name: fileName, file: z.uuid() }))
+    .output(z.object({ added: z.boolean() }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const added = await addTrack(ctx.db, ctx.teacherId, input.textbookId, { name: input.name, file: input.file });
+      if (!added) throw notFound();
+      if (typeof added === "object") throw new TRPCError({ code: "BAD_REQUEST", message: added.error });
+      return { added: added === "added" };
+    }),
+
+  /** «Убрать» of a track (#460): off the set, and off the lessons of the structure and the draft. */
+  removeTrack: teacherProcedure
+    .input(z.object({ textbookId: z.uuid(), trackId: z.uuid() }))
+    .output(z.object({ ok: z.literal(true) }).strict())
+    .mutation(async ({ ctx, input }) => {
+      if (!(await removeTrack(ctx.db, ctx.teacherId, input.textbookId, input.trackId))) throw notFound();
       return { ok: true as const };
     }),
 
