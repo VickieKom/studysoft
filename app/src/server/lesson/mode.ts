@@ -227,8 +227,10 @@ function checkState(input: unknown, resources: LessonResources): { ok: true; sta
           ? [`этап ${i + 1}: такого видео нет в учебнике ученика`]
           : [],
   );
-  if (parsed.data.track && !tracks.has(parsed.data.track.name)) errors.push("такого трека нет в учебнике ученика");
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, state: parsed.data };
+  if (errors.length > 0) return { ok: false, errors };
+  // A track taken off the set while the panel is open (#471) stops: refused, the panel's copy would have every later save refused too.
+  const { track } = parsed.data;
+  return { ok: true, state: track && !tracks.has(track.name) ? { ...parsed.data, track: null } : parsed.data };
 }
 
 /**

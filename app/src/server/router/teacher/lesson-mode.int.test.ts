@@ -163,7 +163,11 @@ describe("lesson mode", () => {
     try {
       const opened = (await teacher.teacher.lessonMode.open({ lessonId })).kept;
       expect(opened).toEqual({ revision: 1, state: { ...playing, track: null } });
-      expect(await teacher.teacher.lessonMode.saveState({ lessonId, revision: 2, state: opened.state })).toEqual({ saved: true });
+      // The panel, open all the while, still has the track — stopped, it is in the state too: saved without it (#471).
+      const stopped: LessonState = { ...playing, track: { name: "1-02", playing: false, run: 1 } };
+      expect(await teacher.teacher.lessonMode.saveState({ lessonId, revision: 2, state: stopped })).toEqual({ saved: true });
+      expect((await teacher.teacher.lessonMode.stage({ lessonId })).kept).toEqual({ revision: 2, state: { ...playing, track: null } });
+      expect(await teacher.teacher.lessonMode.saveState({ lessonId, revision: 3, state: { ...stopped, current: 1 } })).toEqual({ saved: true });
     } finally {
       // The other tests of this file use the same textbook.
       await db().insert(textbookFile).values(row!);
@@ -180,7 +184,7 @@ describe("lesson mode", () => {
     expect(stage).toMatchObject({ type: "book", lessonId: lessonIds["1.2"], kind: "students_book" });
   });
 
-  it("refuses a state with a lesson, a material or a track the lesson cannot show", async () => {
+  it("refuses a state with a lesson or a material the lesson cannot show", async () => {
     const lessonId = await plannedLesson("Чужие этапы");
     const { kept } = await teacher.teacher.lessonMode.open({ lessonId });
     const withMaterial = (materialId: string): LessonState => ({
@@ -196,9 +200,6 @@ describe("lesson mode", () => {
           state: { ...kept.state, stages: [{ ...kept.state.stages[1]!, lessonId: "00000000-0000-4000-8000-000000000000" }] },
         }),
       ),
-    ).toBe("BAD_REQUEST");
-    expect(
-      await codeOf(teacher.teacher.lessonMode.saveState({ lessonId, revision: 1, state: { ...kept.state, track: { name: "9-99", playing: true, run: 1 } } })),
     ).toBe("BAD_REQUEST");
     expect(await codeOf(teacher.teacher.lessonMode.saveState({ lessonId, revision: 1, state: { ...kept.state, current: 7 } }))).toBe("BAD_REQUEST");
     // Adding her own warm-up during the lesson is fine.
