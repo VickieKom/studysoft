@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
 
       # poppler renders textbook pages (#156); the integration tests and the
       # scenarios render a synthetic PDF. Retried: the mirrors fail now and then.
