@@ -386,6 +386,18 @@ describe("adding a video to a set and taking it off (#462)", () => {
     expect((await assistant.agent.studentContext({ studentId })).recentLessons[0]!.stages).toEqual([{ kind: "textbook_video", title: "held-clip" }]);
   });
 
+  it("is refused while a lesson that ended long ago is not marked; marked in any way, it lets the video go (#483)", async () => {
+    for (const status of ["held", "missed", "cancelled"]) {
+      const fileId = await newVideo(`unmarked-${status}`);
+      const { lessonId } = await studentWithLesson("Не отмечен");
+      await savePlan(lessonId, [videoStage([0], await bankRevision(lessonId), fileId)]);
+      await db().update(lessonTable).set({ startsAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(lessonTable.id, lessonId));
+      expect(await refusalOf(take(fileId))).toMatch(new RegExp(`^Видео «unmarked-${status}» стоит в плане урока: Не отмечен, \\d+ \\S+$`));
+      await db().update(lessonTable).set({ status }).where(eq(lessonTable.id, lessonId));
+      expect(await take(fileId)).toEqual({ ok: true });
+    }
+  });
+
   it("is refused while the assistant's draft has it, or the lesson going on after its plan has dropped it", async () => {
     const fileId = await newVideo("kept-clip");
     const { lessonId } = await studentWithLesson("Видео в черновике");
