@@ -466,8 +466,17 @@ export async function overlaps(
 ): Promise<string[] | null> {
   const owner = await studentOf(db, teacherId, studentId);
   if (!owner) return null;
-  const start = zonedMoment(at.date, at.time, owner.timeZone);
-  const end = new Date(start.getTime() + at.durationMinutes * 60_000);
+  return overlappingNames(db, teacherId, zonedMoment(at.date, at.time, owner.timeZone), at.durationMinutes, at.exceptLessonId);
+}
+
+/**
+ * The first names of the teacher's students with a lesson, not cancelled,
+ * that overlaps the time from `start` for `durationMinutes`; `exceptLessonId`
+ * does not overlap itself. The intro of a request (#383) asks it in the
+ * teacher's time zone, for its child may have no card yet.
+ */
+export async function overlappingNames(db: Database, teacherId: string, start: Date, durationMinutes: number, exceptLessonId?: string): Promise<string[]> {
+  const end = new Date(start.getTime() + durationMinutes * 60_000);
   const rows = await db
     .selectDistinct({ name: student.firstName, startsAt: lesson.startsAt })
     .from(lesson)
@@ -476,7 +485,7 @@ export async function overlaps(
       and(
         eq(lesson.teacherId, teacherId),
         ne(lesson.status, "cancelled"),
-        at.exceptLessonId ? ne(lesson.id, at.exceptLessonId) : undefined,
+        exceptLessonId ? ne(lesson.id, exceptLessonId) : undefined,
         lt(lesson.startsAt, end),
         // A raw parameter goes as text: the moment is passed as ISO and cast.
         sql`${lesson.startsAt} + ${lesson.durationMinutes} * interval '1 minute' > ${start.toISOString()}::timestamptz`,

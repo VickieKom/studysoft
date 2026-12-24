@@ -5,6 +5,7 @@ import { type FormEvent, useState } from "react";
 import { DEFAULT_DURATION, DURATIONS } from "@/domain/schedule";
 import { type Level, LEVELS } from "@/domain/student";
 import { Button } from "./button";
+import { useIntroOverlapWarning } from "./overlap-warning";
 import { routerClient } from "./router-client";
 
 const field = "h-10 rounded-control border border-border bg-bg px-3";
@@ -14,7 +15,8 @@ const label = "flex flex-col gap-1 text-small";
  * «Записать на вводный» on a request (#338): a date and a time in the
  * teacher's time zone and the length; the free intro lesson goes on the
  * schedule with the child's name, and the request is «Вводный записан».
- * The request's page shows it at «Заявка» only.
+ * A time taken by another lesson warns, as the schedule does, and still
+ * books (#383). The request's page shows it at «Заявка» only.
  */
 export function IntroBooking({ requestId, today }: { requestId: string; today: string }) {
   const router = useRouter();
@@ -24,6 +26,7 @@ export function IntroBooking({ requestId, today }: { requestId: string; today: s
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [overlap, checkOverlap] = useIntroOverlapWarning(requestId);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,15 +60,38 @@ export function IntroBooking({ requestId, today }: { requestId: string; today: s
       <div className="flex flex-wrap gap-3">
         <label className={label}>
           Дата
-          <input type="date" value={date} onChange={(event) => setDate(event.target.value)} className={field} />
+          <input
+            type="date"
+            value={date}
+            onChange={(event) => {
+              setDate(event.target.value);
+              checkOverlap({ date: event.target.value, time, durationMinutes: duration });
+            }}
+            className={field}
+          />
         </label>
         <label className={label}>
           Время
-          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className={field} />
+          <input
+            type="time"
+            value={time}
+            onChange={(event) => {
+              setTime(event.target.value);
+              checkOverlap({ date, time: event.target.value, durationMinutes: duration });
+            }}
+            className={field}
+          />
         </label>
         <label className={label}>
           Длительность
-          <select value={duration} onChange={(event) => setDuration(Number(event.target.value))} className={field}>
+          <select
+            value={duration}
+            onChange={(event) => {
+              setDuration(Number(event.target.value));
+              checkOverlap({ date, time, durationMinutes: Number(event.target.value) });
+            }}
+            className={field}
+          >
             {DURATIONS.map((d) => (
               <option key={d} value={d}>
                 {d} мин
@@ -74,6 +100,7 @@ export function IntroBooking({ requestId, today }: { requestId: string; today: s
           </select>
         </label>
       </div>
+      {overlap && <p className="text-small text-danger">{overlap}</p>}
       {error && (
         <p role="alert" className="rounded-control bg-danger-bg px-3 py-2 text-small text-danger">
           {error}
