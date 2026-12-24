@@ -1,11 +1,12 @@
 // «Завершить урок» (#154, architecture: `finishLesson`): one form at the end
 // of a lesson. The lesson held and charged as in #82, the note, the book
-// lesson covered, the lesson's homework published, and the words — those of
-// the book lesson and those noted on the panel — added to the student's
+// lessons covered (#494), the lesson's homework published, and the words — those of
+// the book lessons and those noted on the panel — added to the student's
 // vocabulary. Applied in one transaction or not at all.
 //
 // Locks follow AGENTS.md: the homework, then the student, then the lesson.
 import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { coveredText } from "../../domain/book-lessons";
 import { todayIn } from "../../domain/homework";
 import type { LessonPlan } from "../../domain/lesson-plan";
 import { type LessonWord, lessonStateSchema } from "../../domain/lesson-state";
@@ -45,8 +46,8 @@ async function keptState(db: Database, lessonId: string) {
 }
 
 /**
- * What the form opens with: the book lessons to choose from and the one the
- * lesson covered (its last book stage), the homework attached in the
+ * What the form opens with: the book lessons to choose from and those the
+ * lesson covered (its book stages, #494), the homework attached in the
  * preparation if it is still a draft, its deadline (the student's next
  * lesson, else a week on), the note and the words of the panel. Null when
  * there is no such scheduled lesson of hers.
@@ -59,7 +60,7 @@ export async function finishForm(db: Database, teacherId: string, lessonId: stri
   const { state, note } = await keptState(db, lessonId);
   const [plan] = await db.select({ plan: lessonPlan.plan, homeworkId: lessonPlan.homeworkId }).from(lessonPlan).where(eq(lessonPlan.lessonId, lessonId));
   const stages: { type: string; lessonId?: string }[] = state?.stages ?? (plan?.plan as LessonPlan | null)?.stages ?? [];
-  const lastBook = stages.findLast((s) => s.type === "book")?.lessonId ?? null;
+  const planned = new Set(stages.flatMap((s) => (s.type === "book" ? [s.lessonId] : [])));
 
   const [attached] = plan?.homeworkId
     ? await db
@@ -80,7 +81,8 @@ export async function finishForm(db: Database, teacherId: string, lessonId: stri
     lessonId,
     studentId: found.studentId,
     lessons,
-    bookLessonId: lastBook && lessons.some((l) => l.id === lastBook) ? lastBook : null,
+    // In the book's order, each once; the teacher takes off what there was no time for.
+    bookLessonIds: lessons.filter((l) => planned.has(l.id)).map((l) => l.id),
     charged: found.kind !== "intro",
     intro: found.kind === "intro",
     homework: attached ? { ...attached, dueDate: dueDate < today ? today : dueDate } : null,
@@ -92,8 +94,8 @@ export async function finishForm(db: Database, teacherId: string, lessonId: stri
 export type FinishInput = {
   charged: boolean;
   note: string;
-  /** The book lesson covered, or null for «Учебник не проходили». */
-  bookLessonId: string | null;
+  /** The book lessons covered (#494), none for «Учебник не проходили». */
+  bookLessonIds: string[];
   /** The homework attached, as the form showed it; null to publish none. */
   homework: { id: string; revision: string; dueDate: string } | null;
   words: LessonWord[];
@@ -105,7 +107,7 @@ export type FinishResult = { finished: { studentId: string } } | "not_found" | "
  * «Завершить урок». Every consequence in one transaction: the homework
  * published (the student's unsubmitted one closed as in #34), the lesson held,
  * charged as chosen (never an introductory one) and — finished before its
- * time — moved to when it really started, the passed book lesson set, the
+ * time — moved to when it really started, the furthest book lesson covered set as passed, the
  * words added to the vocabulary. A homework changed since the form was
  * opened, or a lesson finished meanwhile, applies nothing.
  */
@@ -120,13 +122,12 @@ export async function finishLesson(
   if (!found) return "not_found";
   const withBook = await studentWithTextbook(db, teacherId, found.studentId);
   const lessons = orderedLessons(withBook?.structure ?? null);
-  const covered = input.bookLessonId ? lessons.find((l) => l.id === input.bookLessonId) : null;
-  if (input.bookLessonId && !covered) return { error: "Такого урока нет в учебнике ученика" };
-  const bookWords = covered
-    ? (withBook?.structure?.units.flatMap((u) => u.lessons).find((l) => l.id === covered.id)?.words ?? [])
-    : [];
-  // The passed lesson stays as it was when the book was not covered.
-  const passed = covered ? covered.id : await passedLesson(db, teacherId, found.studentId);
+  const chosen = new Set(input.bookLessonIds);
+  const covered = lessons.filter((l) => chosen.has(l.id));
+  if (covered.length < chosen.size) return { error: "Такого урока нет в учебнике ученика" };
+  const bookWords = (withBook?.structure?.units ?? []).flatMap((u) => u.lessons).flatMap((l) => (chosen.has(l.id!) ? l.words : []));
+  // The furthest one covered; the passed lesson stays as it was when the book was not covered.
+  const passed = covered.at(-1)?.id ?? (await passedLesson(db, teacherId, found.studentId));
   const { state } = await keptState(db, lessonId);
   // Finished before its time: it started when the lesson mode opened, or now.
   const started = state ? new Date(state.startedAt) : now;
@@ -173,7 +174,7 @@ export async function finishLesson(
       .set({
         status: "held",
         charged: found.kind === "intro" ? false : input.charged,
-        unit: covered?.label ?? null,
+        unit: coveredText(covered.map((l) => l.label)),
         note: input.note.trim() || null,
         ...(startsAt.getTime() !== found.startsAt.getTime() ? { startsAt, movedFrom: found.movedFrom ?? found.startsAt } : {}),
         updatedAt: now,
@@ -182,7 +183,7 @@ export async function finishLesson(
     await tx.update(lessonState).set({ note: input.note }).where(eq(lessonState.lessonId, lessonId));
 
     // Set with the lesson's own moment, so this held lesson's plan does not override it (prep.passedLesson):
-    // the lesson chosen in the form, or — the book not covered — the one passed before, even none.
+    // the furthest lesson chosen in the form, or — the book not covered — the one passed before, even none.
     await tx.update(student).set({ passedLessonId: passed, passedLessonSetAt: now }).where(eq(student.id, found.studentId));
 
     const words = [...bookWords.map((word) => ({ word, translation: "" })), ...input.words];

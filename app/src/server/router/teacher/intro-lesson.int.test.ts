@@ -215,7 +215,7 @@ describe("an intro booked from a request", () => {
     await db().insert(homework).values({ teacherId, studentId, title: "Стираемая домашка", document: { title: "Стираемая домашка", tasks: [] } });
     const form = await teacher.teacher.lessonMode.finishForm({ lessonId });
     expect(
-      await teacher.teacher.lessonMode.finish({ lessonId, charged: false, note: "Стираемая заметка урока", bookLessonId: null, homework: form.homework ? { id: form.homework.id, revision: form.homework.revision, dueDate: form.homework.dueDate } : null, words: [{ word: "erasedword", translation: "" }] }),
+      await teacher.teacher.lessonMode.finish({ lessonId, charged: false, note: "Стираемая заметка урока", bookLessonIds: [], homework: form.homework ? { id: form.homework.id, revision: form.homework.revision, dueDate: form.homework.dueDate } : null, words: [{ word: "erasedword", translation: "" }] }),
     ).toMatchObject({ requestId: id });
     expect(await stageOf(id)).toBe("intro_held");
 

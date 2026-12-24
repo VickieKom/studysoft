@@ -4,6 +4,7 @@ import { PREP_GROUP_LABELS, prepMaterialGroups } from "@/domain/prep-materials";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { lessonAfter } from "@/domain/book-lessons";
 import { HOMEWORK_STAGE_MINUTES, MAX_STAGE_VIDEO_TASKS, VIDEO_STAGE_MINUTES, type LessonPlan, type PlanStage } from "@/domain/lesson-plan";
 import type { MaterialKind } from "@/domain/library";
 import { Button } from "./button";
@@ -44,6 +45,7 @@ export function LessonPlanEditor({
   fromAssistant,
   revision,
   lessons,
+  nextLessonId,
   materials,
   homeworkDrafts,
   homeworkId,
@@ -60,6 +62,8 @@ export function LessonPlanEditor({
   fromAssistant: boolean;
   revision: string;
   lessons: Choice[];
+  /** The book lesson the platform proposes, null when there is none. */
+  nextLessonId: string | null;
   materials: Material[];
   homeworkDrafts: { id: string; title: string }[];
   homeworkId: string | null;
@@ -105,6 +109,12 @@ export function LessonPlanEditor({
       setError((code === "NOT_FOUND" || code === "CONFLICT") && message ? message : "Не получилось открыть видео. Попробуйте ещё раз");
     }
   }
+
+  // The next lesson of the book after the plan's last one (#494); with none in the plan, the one the platform proposes.
+  const nextInBook = () => {
+    const last = stages.findLast((s) => s.type === "book");
+    return last ? lessonAfter(lessons, last.lessonId)!.id : (nextLessonId ?? lessons[0]!.id);
+  };
 
   // The student's games first, then the plan's book lessons', then the rest (#293).
   const groups = prepMaterialGroups(
@@ -280,7 +290,7 @@ export function LessonPlanEditor({
         {lessons.length > 0 && (
           <Button
             variant="secondary"
-            onClick={() => change([...stages, { type: "book", lessonId: lessons[0]!.id, skip: "", minutes: 20 }])}
+            onClick={() => change([...stages, { type: "book", lessonId: nextInBook(), skip: "", minutes: 20 }])}
           >
             Добавить урок учебника
           </Button>

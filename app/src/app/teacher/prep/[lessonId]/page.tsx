@@ -87,6 +87,7 @@ export default async function LessonPrepPage({ params }: Props) {
         fromAssistant={prep.draft !== null}
         revision={prep.revision}
         lessons={prep.lessons}
+        nextLessonId={prep.proposed.stages.find((s) => s.type === "book")?.lessonId ?? null}
         materials={prep.materials}
         homeworkDrafts={prep.homeworkDrafts}
         homeworkId={prep.homeworkId}
