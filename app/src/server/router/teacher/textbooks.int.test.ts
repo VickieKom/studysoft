@@ -442,12 +442,12 @@ describe("textbook sets", () => {
     const [first] = await db().select({ blobId: textbookFile.blobId }).from(textbookFile).where(and(eq(textbookFile.textbookId, id), eq(textbookFile.name, "1-01")));
     const [{ size }] = (await db().select({ size: blob.size }).from(blob).where(eq(blob.id, first!.blobId))) as [{ size: number }];
     await db().update(blob).set({ size: 500 * 1024 * 1024 }).where(eq(blob.id, first!.blobId));
-    await expect(teacher.teacher.textbooks.addTrack({ textbookId: id, name: "big", file })).rejects.toMatchObject({ message: "Треки вместе больше 500 МБ" });
+    await expect(teacher.teacher.textbooks.addTrack({ textbookId: id, name: "big", file })).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE", message: "Треки вместе больше 500 МБ" });
     await db().update(blob).set({ size }).where(eq(blob.id, first!.blobId));
     await db()
       .insert(textbookFile)
       .values(Array.from({ length: 298 }, (_, i) => ({ textbookId: id, kind: "track", name: `2-${i}`, blobId: first!.blobId, position: i + 2 })));
-    await expect(teacher.teacher.textbooks.addTrack({ textbookId: id, name: "one more", file })).rejects.toMatchObject({ message: "Не больше 300 треков" });
+    await expect(teacher.teacher.textbooks.addTrack({ textbookId: id, name: "one more", file })).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE", message: "Не больше 300 треков" });
   });
 
   it("lose a track taken off together with its name in the structure and the draft, unless another track has the name (#460)", async () => {

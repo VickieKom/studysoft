@@ -26,9 +26,14 @@ export async function upload(file: File, kind: "book" | "track" | "video"): Prom
 /** A file's name without its folder and extension: «1-01» for «Tracks/1-01.mp3». */
 export const shortName = (file: File) => file.name.replace(/\.[^.]+$/, "");
 
+const codeOf = (caught: unknown) => (caught as { data?: { code?: string } })?.data?.code;
+
+/** Whether the set is at a limit, so no file after this one fits either (#472). */
+export const isFull = (caught: unknown) => codeOf(caught) === "PAYLOAD_TOO_LARGE";
+
 /** What the server said to the teacher about a refused file, or null when the upload just failed. */
 export function refusal(caught: unknown): string | null {
-  const isOwn = caught instanceof Refused || (caught as { data?: { code?: string } })?.data?.code === "BAD_REQUEST";
+  const isOwn = caught instanceof Refused || codeOf(caught) === "BAD_REQUEST" || isFull(caught);
   return (isOwn && (caught as { message?: string })?.message) || null;
 }
 

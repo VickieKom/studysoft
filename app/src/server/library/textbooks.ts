@@ -293,7 +293,8 @@ const MEDIA = {
  * first, added to a set of this teacher. The set's row is locked first, so two
  * additions at once cannot pass the limits together or add one name twice. A
  * name the set has is "present" and adds nothing; its uploaded file is left to
- * the cleanup. Null when it is not this teacher's set.
+ * the cleanup. `full` says the refusal is a limit of the set: the next file
+ * would meet it too (#472). Null when it is not this teacher's set.
  */
 export async function addMedia(
   db: Database,
@@ -301,7 +302,7 @@ export async function addMedia(
   textbookId: string,
   kind: MediaKind,
   input: { name: string; file: string },
-): Promise<"added" | "present" | { error: string } | null> {
+): Promise<"added" | "present" | { error: string; full: boolean } | null> {
   const { type, most, many, bytes } = MEDIA[kind];
   return db.transaction(async (tx) => {
     const [own] = await tx
@@ -316,15 +317,15 @@ export async function addMedia(
       .innerJoin(blob, eq(blob.id, textbookFile.blobId))
       .where(and(eq(textbookFile.textbookId, textbookId), eq(textbookFile.kind, kind)));
     if (files.some((f) => f.name === input.name)) return "present";
-    if (files.length >= most) return { error: `Не больше ${most} ${many}` };
+    if (files.length >= most) return { error: `Не больше ${most} ${many}`, full: true };
     const [file] = await tx
       .select({ contentType: blob.contentType, size: blob.size, used: textbookFile.id })
       .from(blob)
       .leftJoin(textbookFile, eq(textbookFile.blobId, blob.id))
       .where(and(eq(blob.id, input.file), eq(blob.teacherId, teacherId)))
       .for("update", { of: blob });
-    if (!file || file.used || !file.contentType.startsWith(type)) return { error: "Файл не найден: загрузите его ещё раз" };
-    if (files.reduce((sum, f) => sum + Number(f.size), Number(file.size)) > bytes) return { error: "Треки вместе больше 500 МБ" };
+    if (!file || file.used || !file.contentType.startsWith(type)) return { error: "Файл не найден: загрузите его ещё раз", full: false };
+    if (files.reduce((sum, f) => sum + Number(f.size), Number(file.size)) > bytes) return { error: "Треки вместе больше 500 МБ", full: true };
     const position = Math.max(-1, ...files.map((f) => f.position)) + 1;
     await tx.insert(textbookFile).values({ textbookId, kind, name: input.name, blobId: input.file, position });
     return "added";
