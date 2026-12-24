@@ -6,6 +6,7 @@ import { BOOK_LABELS, type BookKind, isStageBook, MAX_BOOK_BYTES } from "@/domai
 import { lessonsWithBook, namedLessons, type TextbookStructure } from "@/domain/textbook-structure";
 import { Button } from "./button";
 import { routerClient } from "./router-client";
+import { takenOffFrom, useUnsaved } from "./textbook-unsaved";
 import { refusal, upload } from "./textbook-upload-form";
 
 /** Runs a change of a set's books and shows it: whether it runs, and what the teacher reads when it fails. */
@@ -96,6 +97,7 @@ export function TextbookBookActions({
   const id = useId();
   const [file, setFile] = useState<File | null>(null);
   const { pending, error, setError, change } = useChange();
+  const unsavedRef = useUnsaved();
 
   function replace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,10 +109,17 @@ export function TextbookBookActions({
   }
 
   function remove() {
-    const lessons = lessonsWithBook(structures, kind);
-    const used = lessons.length > 0 ? ` Её страницы уберутся и из уроков: ${namedLessons(lessons)}` : "";
+    const used = takenOffFrom(
+      structures,
+      unsavedRef.current,
+      (of) => lessonsWithBook(of, kind),
+      (lessons) => `Её страницы уберутся и из уроков: ${namedLessons(lessons)}`,
+    );
     if (!window.confirm(`Убрать ${BOOK_LABELS[kind]}?${used}`)) return;
-    void change(() => routerClient.teacher.textbooks.removeBook.mutate({ textbookId, kind }));
+    void change(async () => {
+      await routerClient.teacher.textbooks.removeBook.mutate({ textbookId, kind });
+      unsavedRef.current?.without({ kind: "book", name: kind });
+    });
   }
 
   return (
