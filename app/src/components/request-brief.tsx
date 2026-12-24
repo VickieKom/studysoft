@@ -21,7 +21,7 @@ const RETRY_MS = 5000;
  * Saved as she goes, one save at a time, the latest state last; «Сохранено»
  * once nothing is waiting.
  */
-export function RequestBrief({ requestId, brief: loaded }: { requestId: string; brief: Brief }) {
+export function RequestBrief({ requestId, brief: loaded, onTime }: { requestId: string; brief: Brief; onTime?: (time: ConvenientTime) => void }) {
   const [brief, setBrief] = useState<Brief>(loaded);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -83,6 +83,8 @@ export function RequestBrief({ requestId, brief: loaded }: { requestId: string; 
   const current = (id: string) => latest.current.answers[id] ?? empty;
   const setAnswer = (id: string, next: BriefAnswer, now = true) => change({ ...latest.current, answers: { ...latest.current.answers, [id]: next } }, now);
   const time = brief.convenientTime;
+  // «Оффер» shows the family's convenient time beside it as it is filled in (#340).
+  useEffect(() => onTime?.(time), [time, onTime]);
   const setTime = (edit: (time: ConvenientTime) => ConvenientTime) => change({ ...latest.current, convenientTime: edit(latest.current.convenientTime) });
 
   return (

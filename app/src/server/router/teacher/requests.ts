@@ -6,11 +6,19 @@ import {
   MAX_DECLINE_COMMENT_LENGTH,
   MAX_REQUEST_CONTACT_LENGTH,
   MAX_REQUEST_NAME_LENGTH,
+  MAX_OFFER_PRICE,
+  MAX_OFFER_TEXT_LENGTH,
+  MAX_PARENT_CONTACT_LENGTH,
   MAX_REQUEST_SCHOOL_YEAR_LENGTH,
+  OFFER_STATUSES,
   OPEN_STAGES,
   REQUEST_SOURCES,
   REQUEST_STAGES,
 } from "../../../domain/requests";
+import { offerContentSchema } from "../../../domain/offer";
+import { FUNNEL_STEPS } from "../../../domain/funnel-metrics";
+import { requestMetrics } from "../../crm/metrics";
+import { becomeStudent, offerSettings, requestOffer, saveOffer, saveOfferSettings, sendOffer, setOfferStatus } from "../../crm/offers";
 import { teacherTimeZone } from "../../access/settings";
 import { briefTemplate, requestBrief, saveBriefTemplate, saveRequestBrief } from "../../crm/brief";
 import { bookIntro, createRequest, deleteRequest, findRequest, introGames, listRequests, moveRequest, saveIntroOutcome } from "../../crm/requests";
@@ -47,6 +55,24 @@ const request = z
     introNotes: z.string().nullable(),
   })
   .strict();
+
+const offer = z
+  .object({
+    noticed: z.string().nullable(),
+    level: z.enum(LEVELS).nullable(),
+    plan: z.string().nullable(),
+    price: z.number().int().nullable(),
+    priceNote: z.string().nullable(),
+    slots: z.array(z.string()),
+    status: z.enum(OFFER_STATUSES),
+    saved: z.boolean(),
+  })
+  .strict();
+const offerSettingsOutput = z.object({ price: z.number().int().nullable(), priceNote: z.string().nullable(), parentContact: z.string().nullable() }).strict();
+/** Refused after «Отказ» or «Стал учеником». */
+const closed = () => new TRPCError({ code: "CONFLICT", message: "Заявка закрыта: после отказа или «Стал учеником» оффер не меняется" });
+
+const stepCount = z.object({ step: z.enum(FUNNEL_STEPS), count: z.number().int(), conversion: z.number().int().nullable() }).strict();
 
 /** «Итог вводного»: the notes, at most this long. */
 const MAX_INTRO_NOTES_LENGTH = 5_000;
@@ -192,6 +218,92 @@ export const requestsRouter = router({
       if (!games) throw notFound();
       return games;
     }),
+
+  /** «Оффер» in «Настройки» (#340): the price, the note on fixing it, the contact for parents. */
+  offerSettings: teacherProcedure.output(offerSettingsOutput).query(({ ctx }) => offerSettings(ctx.db, ctx.teacherId)),
+
+  saveOfferSettings: teacherProcedure
+    .input(
+      z.object({
+        price: z.number().int().min(0).max(MAX_OFFER_PRICE).nullable(),
+        priceNote: optionalText(MAX_OFFER_TEXT_LENGTH),
+        parentContact: optionalText(MAX_PARENT_CONTACT_LENGTH),
+      }),
+    )
+    .output(ok)
+    .mutation(async ({ ctx, input }) => {
+      await saveOfferSettings(ctx.db, ctx.teacherId, input);
+      return { ok: true as const };
+    }),
+
+  /** «Оффер» on a request (#340): as saved, or what «Настройки» and the intro give before the first save. */
+  offer: teacherProcedure
+    .input(z.object({ id: z.uuid() }))
+    .output(offer)
+    .query(async ({ ctx, input }) => {
+      const found = await requestOffer(ctx.db, ctx.teacherId, input.id.toLowerCase());
+      if (!found) throw notFound();
+      return found;
+    }),
+
+  saveOffer: teacherProcedure
+    .input(offerContentSchema.extend({ id: z.uuid() }))
+    .output(ok)
+    .mutation(async ({ ctx, input }) => {
+      const { id, ...content } = input;
+      const result = await saveOffer(ctx.db, ctx.teacherId, id.toLowerCase(), content);
+      if (result === "not_found") throw notFound();
+      if (result === "closed") throw closed();
+      return { ok: true as const };
+    }),
+
+  /** «Ссылка на оффер» and «Текст для мессенджера»: both at once; either copy sends the offer. */
+  sendOffer: teacherProcedure
+    .input(z.object({ id: z.uuid() }))
+    .output(z.object({ url: z.url(), text: z.string() }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const result = await sendOffer(ctx.db, ctx.teacherId, input.id.toLowerCase());
+      if (result === "not_found") throw notFound();
+      if (result === "closed") throw closed();
+      if (result === "unsaved") throw new TRPCError({ code: "CONFLICT", message: "Сначала сохраните оффер" });
+      return result;
+    }),
+
+  /** «Статус оффера»: «отправлен», «принят» or «отказ», as the teacher hears from the family. */
+  setOfferStatus: teacherProcedure
+    .input(z.object({ id: z.uuid(), status: z.enum(["sent", "accepted", "declined"]) }))
+    .output(ok)
+    .mutation(async ({ ctx, input }) => {
+      if (!(await setOfferStatus(ctx.db, ctx.teacherId, input.id.toLowerCase(), input.status))) throw notFound();
+      return { ok: true as const };
+    }),
+
+  /** «Стал учеником»: the card, filled in from the request and its brief; at any stage but «Отказ». */
+  becomeStudent: teacherProcedure
+    .input(z.object({ id: z.uuid() }))
+    .output(z.object({ studentId: z.uuid() }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const result = await becomeStudent(ctx.db, ctx.teacherId, input.id.toLowerCase());
+      if (result === "not_found") throw notFound();
+      if (result === "declined") throw new TRPCError({ code: "CONFLICT", message: "Заявка в отказе: сначала верните её на другой этап" });
+      if (result === "done") throw new TRPCError({ code: "CONFLICT", message: "Ребёнок уже стал учеником" });
+      return result;
+    }),
+
+  /** «Метрики» (#341) for a period of request dates, both ends included; payments made in the same period. */
+  metrics: teacherProcedure
+    .input(z.object({ from: z.iso.date(), to: z.iso.date() }).refine((p) => p.from <= p.to, { message: "«С» не позже «По»" }))
+    .output(
+      z
+        .object({
+          funnel: z.array(stepCount),
+          bySource: z.array(z.object({ source: z.enum(REQUEST_SOURCES), funnel: z.array(stepCount) }).strict()),
+          declines: z.array(z.object({ reason: z.enum(DECLINE_REASONS), count: z.number().int() }).strict()),
+          payments: z.array(z.object({ source: z.enum(REQUEST_SOURCES).nullable(), currency: z.string(), amountMinor: z.number().int() }).strict()),
+        })
+        .strict(),
+    )
+    .query(({ ctx, input }) => requestMetrics(ctx.db, ctx.teacherId, input)),
 
   /** «Удалить заявку»: everything personal is erased; an anonymous count stays for the metrics. */
   remove: teacherProcedure

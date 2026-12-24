@@ -13,6 +13,7 @@ import { agentTextbooksRouter } from "./agent/textbooks";
 import { agentStudentsRouter } from "./agent/students";
 import { healthRouter } from "./public/health";
 import { linksRouter } from "./public/links";
+import { offersRouter } from "./public/offers";
 import { studentAssessmentsRouter } from "./student/assessments";
 import { studentGamesRouter } from "./student/games";
 import { studentVideosRouter } from "./student/videos";
@@ -46,6 +47,7 @@ import { lessonModeRouter } from "./teacher/lesson-mode";
 export const appRouter = router({
   health: healthRouter,
   links: linksRouter,
+  offers: offersRouter,
   student: mergeRouters(
     studentMeRouter,
     router({ homework: studentHomeworkRouter, assessments: studentAssessmentsRouter, games: studentGamesRouter, videos: studentVideosRouter, vocabulary: studentVocabularyRouter }),

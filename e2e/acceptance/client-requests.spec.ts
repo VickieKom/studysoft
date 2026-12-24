@@ -5,10 +5,11 @@
 // by default. The requests show by stage: «Заявка», «Вводный записан»,
 // «Вводный проведён», «Оффер отправлен», «Отказ»; the teacher moves one to
 // any stage, forward or back, and «Отказ» asks for a reason and an optional
-// comment; moving it out of «Отказ» clears them. «Стал учеником» comes with
-// #340. «Удалить заявку» erases the request's name and contact; that an
-// anonymous count of its stage, source and reason stays for the metrics is
-// pinned by an integration test (product owner, 2026-11-23).
+// comment; moving it out of «Отказ» clears them. «Стал учеником» is not a
+// stage chosen by hand: its button makes the student's card (#340).
+// «Удалить заявку» erases the request's name and contact; that an anonymous
+// count of its stage, source and reason stays for the metrics is pinned by an
+// integration test (product owner, 2026-11-23).
 //
 // The teacher starts signed in (sessions.setup.ts); her time zone is set to
 // Moscow. The second teacher has her own session. Names and contacts are
@@ -69,7 +70,6 @@ test.beforeAll(async ({ browser }) => {
 test("the teacher adds a request from Avito: it shows under «Заявка», dated today", async ({ page }) => {
   await openSection(page);
   for (const name of STAGES) await expect(stage(page, name)).toBeVisible();
-  await expect(stage(page, "Стал учеником")).toHaveCount(0);
 
   await control(page, "Новая заявка").click();
   await expect(page.getByLabel("Дата")).toHaveValue(todayInMoscow());
