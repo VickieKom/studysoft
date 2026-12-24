@@ -2,6 +2,7 @@ import { gameWordsOutput } from "../../../domain/game-words-format";
 import { lessonTemplateWords } from "../../library/game-words";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { MAX_COVERED_LESSONS } from "../../../domain/book-lessons";
 import { gameResultSchema } from "../../../domain/game-result-format";
 import { keptStateSchema, lessonWordSchema, MAX_LESSON_WORDS } from "../../../domain/lesson-state";
 import { finishForm, finishLesson } from "../../lesson/finish";
@@ -155,7 +156,7 @@ export const lessonModeRouter = router({
           lessonId: z.uuid(),
           studentId: z.uuid(),
           lessons: z.array(z.object({ id: z.uuid(), label: z.string(), title: z.string() }).strict()),
-          bookLessonId: z.uuid().nullable(),
+          bookLessonIds: z.array(z.uuid()),
           charged: z.boolean(),
           intro: z.boolean(),
           homework: z.object({ id: z.uuid(), title: z.string(), revision: z.string(), dueDate: z.iso.date() }).strict().nullable(),
@@ -177,7 +178,7 @@ export const lessonModeRouter = router({
         lessonId: z.uuid(),
         charged: z.boolean(),
         note: z.string().max(MAX_NOTE_LENGTH),
-        bookLessonId: z.uuid().nullable(),
+        bookLessonIds: z.array(z.uuid()).max(MAX_COVERED_LESSONS),
         homework: z.object({ id: z.uuid(), revision: z.string().max(64), dueDate: z.iso.date() }).nullable(),
         words: z.array(lessonWordSchema).max(MAX_LESSON_WORDS),
       }),

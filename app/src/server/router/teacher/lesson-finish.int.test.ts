@@ -61,7 +61,7 @@ async function finishInput(lessonId: string, words: { word: string; translation:
     lessonId,
     charged: form.charged,
     note: "A synthetic note",
-    bookLessonId: form.bookLessonId,
+    bookLessonIds: form.bookLessonIds,
     homework: form.homework ? { id: form.homework.id, revision: form.homework.revision, dueDate: form.homework.dueDate } : null,
     words,
   };
@@ -100,7 +100,7 @@ beforeAll(async () => {
   const { revision } = await teacher.teacher.textbooks.structure({ id: textbookId });
   await teacher.teacher.textbooks.saveStructure({
     id: textbookId,
-    structure: { units: [{ title: "Unit 1", lessons: [lesson("1.1", 1, []), lesson("1.2", 3, ["lantern", "Pebble"]), lesson("1.3", 5, [])] }] },
+    structure: { units: [{ title: "Unit 1", lessons: [lesson("1.1", 1, []), lesson("1.2", 3, ["lantern", "Pebble"]), lesson("1.3", 5, ["kettle"])] }] },
     revision,
     confirm: true,
   });
@@ -115,7 +115,7 @@ describe("«Завершить урок»", () => {
     const { studentId, lessonId } = await preparedLesson("Форма урока");
     const { id: next } = await teacher.teacher.schedule.addLesson({ studentId, date: isoIn(9), time: "10:00", durationMinutes: 45, intro: false });
     const form = await teacher.teacher.lessonMode.finishForm({ lessonId });
-    expect(form.bookLessonId).toBe(lessons["1.2"]);
+    expect(form.bookLessonIds).toEqual([lessons["1.2"]]);
     expect(form.charged).toBe(true);
     expect(form.homework).toMatchObject({ title: HOMEWORK.title, dueDate: isoIn(9) });
     await db().delete(lesson).where(eq(lesson.id, next));
@@ -166,11 +166,42 @@ describe("«Завершить урок»", () => {
 
   it("«Учебник не проходили» adds no book words and leaves the passed lesson as it was", async () => {
     const { studentId, lessonId } = await preparedLesson("Без учебника");
-    const input = { ...(await finishInput(lessonId, [{ word: "kettle", translation: "" }])), bookLessonId: null };
+    const input = { ...(await finishInput(lessonId, [{ word: "kettle", translation: "" }])), bookLessonIds: [] };
     await teacher.teacher.lessonMode.finish(input);
     expect((await teacher.teacher.students.vocabulary({ studentId })).map((w) => w.word)).toEqual(["kettle"]);
     const { id: next } = await teacher.teacher.schedule.addLesson({ studentId, date: isoIn(5), time: "10:00", durationMinutes: 45, intro: false });
     expect((await teacher.teacher.prep.get({ lessonId: next })).proposed.stages[0]).toMatchObject({ lessonId: lessons["1.2"] });
+  });
+
+  it("covers two lessons of the book (#494): the words, the history, the assessment and the next preparation have both", async () => {
+    const { studentId, lessonId } = await preparedLesson("Два урока книги");
+    const book = (title: string) => ({ type: "book" as const, lessonId: lessons[title]!, skip: "", minutes: 20 });
+    // Out of the book's order and one of them twice: the form has each once, in the book's order.
+    const state = (await teacher.teacher.lessonMode.open({ lessonId })).kept.state;
+    const stageOf = (title: string) => ({ ...state.stages[0]!, lessonId: lessons[title]! });
+    const saved = await teacher.teacher.lessonMode.saveState({ lessonId, revision: 1, state: { ...state, stages: [stageOf("1.3"), stageOf("1.2"), stageOf("1.3")] } });
+    expect(saved).toEqual({ saved: true });
+    const input = await finishInput(lessonId, []);
+    expect(input.bookLessonIds).toEqual([lessons["1.2"], lessons["1.3"]]);
+
+    // A lesson that is not in the student's book is refused with the rest.
+    expect(await codeOf(teacher.teacher.lessonMode.finish({ ...input, bookLessonIds: [lessons["1.2"]!, crypto.randomUUID()] }))).toBe("BAD_REQUEST");
+
+    await teacher.teacher.lessonMode.finish({ ...input, bookLessonIds: [lessons["1.3"]!, lessons["1.2"]!] });
+    const [held] = await db().select({ unit: lesson.unit }).from(lesson).where(eq(lesson.id, lessonId));
+    expect(held!.unit).toBe("Unit 1 · 1.2; Unit 1 · 1.3");
+    expect((await teacher.teacher.students.vocabulary({ studentId })).map((w) => w.word.toLowerCase()).sort()).toEqual(["kettle", "lantern", "pebble"]);
+    const [kept] = await db().select({ passed: student.passedLessonId }).from(student).where(eq(student.id, studentId));
+    expect(kept!.passed).toBe(lessons["1.3"]);
+
+    const token = (await teacher.teacher.assistant.createToken()).token;
+    const context = await createServerCaller(new Headers({ authorization: `Bearer ${token}` })).agent.studentContext({ studentId });
+    expect(context.assessmentPeriod.coveredUnits.map((u) => u.unit)).toEqual(["Unit 1 · 1.2", "Unit 1 · 1.3"]);
+    expect(context.recentLessons[0]!.bookLesson).toBe("Unit 1 · 1.2; Unit 1 · 1.3");
+    // A lesson not opened in the lesson mode has the book lessons of its plan.
+    const { id: next } = await teacher.teacher.schedule.addLesson({ studentId, date: isoIn(5), time: "10:00", durationMinutes: 45, intro: false });
+    expect(await codeOf(teacher.teacher.prep.save({ lessonId: next, plan: { stages: [book("1.2"), book("1.3")] }, homeworkId: null, revision: "" }))).toBe("OK");
+    expect((await teacher.teacher.lessonMode.finishForm({ lessonId: next })).bookLessonIds).toEqual([lessons["1.2"], lessons["1.3"]]);
   });
 
   it("applies nothing when a step fails halfway", async () => {

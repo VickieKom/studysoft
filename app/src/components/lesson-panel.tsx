@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { LessonAssessment } from "./lesson-assessment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { lineToWord, printedLines } from "@/domain/board";
+import { lessonAfter, MAX_COVERED_LESSONS } from "@/domain/book-lessons";
 import {
   addWord,
   type BookStage,
@@ -710,11 +711,53 @@ function LessonWords({ words, onChange }: { words: LessonWord[]; onChange: (word
   );
 }
 
+/**
+ * The book lessons covered (#494): the plan's to begin with, each changeable;
+ * with several, each can be taken off. None is «Учебник не проходили».
+ */
+function CoveredLessons({ lessons, covered, onChange }: { lessons: FinishFormData["lessons"]; covered: string[]; onChange: (covered: string[]) => void }) {
+  const furthest = lessons.findLast((l) => covered.includes(l.id));
+  const next = lessonAfter(lessons, furthest?.id);
+  return (
+    <div className="flex flex-col items-start gap-2">
+      {(covered.length > 0 ? covered : [""]).map((id, i) => (
+        <div key={i} className="flex w-full items-end gap-2">
+          <label className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-small text-text-secondary">Пройденный урок учебника{i > 0 && ` ${i + 1}`}</span>
+            <select
+              value={id}
+              onChange={(e) => onChange(e.target.value ? (covered.length > 0 ? covered.map((c, j) => (j === i ? e.target.value : c)) : [e.target.value]) : [])}
+              className="h-10 rounded-control border border-border bg-bg px-3 py-2"
+            >
+              {covered.length < 2 && <option value="">Учебник не проходили</option>}
+              {lessons.map((l) => (
+                <option key={l.id} value={l.id} disabled={l.id !== id && covered.includes(l.id)}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {covered.length > 1 && (
+            <Button variant="secondary" aria-label={`Убрать урок ${i + 1}`} onClick={() => onChange(covered.filter((_, j) => j !== i))}>
+              Убрать
+            </Button>
+          )}
+        </div>
+      ))}
+      {covered.length > 0 && covered.length < MAX_COVERED_LESSONS && next && !covered.includes(next.id) && (
+        <Button variant="secondary" onClick={() => onChange([...covered, next.id])}>
+          Добавить пройденный урок
+        </Button>
+      )}
+    </div>
+  );
+}
+
 type FinishFormData = Awaited<ReturnType<typeof routerClient.teacher.lessonMode.finishForm.query>>;
 
 /**
  * «Завершить урок» (#154): one form — held and charged as in #82, the note,
- * the book lesson covered, the lesson's homework with its deadline, and the
+ * the book lessons covered (#494), the lesson's homework with its deadline, and the
  * words. All of it applies at once or not at all; then the card.
  */
 function FinishLesson({
@@ -733,7 +776,7 @@ function FinishLesson({
 }) {
   const router = useRouter();
   const [form, setForm] = useState<FinishFormData | null>(null);
-  const [bookLessonId, setBookLessonId] = useState("");
+  const [covered, setCovered] = useState<string[]>([]);
   const [charged, setCharged] = useState(true);
   const [note, setNote] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -750,7 +793,7 @@ function FinishLesson({
       (data) => {
         if (!live) return;
         setForm(data);
-        setBookLessonId(data.bookLessonId ?? "");
+        setCovered(data.bookLessonIds);
         setCharged(data.charged);
         setNote(data.note);
         setDueDate(data.homework?.dueDate ?? "");
@@ -771,7 +814,7 @@ function FinishLesson({
         lessonId,
         charged,
         note,
-        bookLessonId: bookLessonId || null,
+        bookLessonIds: covered,
         homework: form.homework ? { id: form.homework.id, revision: form.homework.revision, dueDate } : null,
         words: allWords,
       });
@@ -801,17 +844,7 @@ function FinishLesson({
               <span>Списать{form.intro && " (вводный урок не списывается)"}</span>
             </label>
             {form.lessons.length > 0 && (
-              <label className="flex flex-col gap-1">
-                <span className="text-small text-text-secondary">Пройденный урок учебника</span>
-                <select value={bookLessonId} onChange={(e) => setBookLessonId(e.target.value)} className={`${field} h-10`}>
-                  <option value="">Учебник не проходили</option>
-                  {form.lessons.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <CoveredLessons lessons={form.lessons} covered={covered} onChange={setCovered} />
             )}
             <label className="flex flex-col gap-1">
               <span className="text-small text-text-secondary">Заметка</span>
@@ -831,7 +864,7 @@ function FinishLesson({
               <p className="text-small text-text-secondary">Домашки к уроку нет: её можно прикрепить в «Подготовке»</p>
             )}
             <div className="flex flex-col gap-1">
-              <p className="text-small text-text-secondary">Слова в словарь ученика{bookLessonId && " (и слова урока учебника)"}</p>
+              <p className="text-small text-text-secondary">Слова в словарь ученика{covered.length > 0 && (covered.length === 1 ? " (и слова урока учебника)" : " (и слова уроков учебника)")}</p>
               {boardLines.length > 0 && (
                 <fieldset aria-label="Строки доски" className="flex flex-col gap-1 rounded-control border border-border p-3">
                   <legend className="px-1 text-small text-text-secondary">Строки доски</legend>
