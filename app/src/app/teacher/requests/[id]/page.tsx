@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { IntroBooking, IntroOutcome } from "@/components/intro-lesson";
-import { RequestBrief } from "@/components/request-brief";
+import { BecomeStudent, BriefAndOffer } from "@/components/request-offer";
 import { todayIn } from "@/domain/homework";
 import { REQUEST_SOURCE_LABELS, REQUEST_STAGE_LABELS } from "@/domain/requests";
 import { isNotFound } from "@/server/router";
@@ -16,8 +16,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A request's page (#339): who, from where, at what stage, and «Бриф»,
  * filled in during the intro. «Записать на вводный», the games played on the
- * intro's stage and «Итог вводного» (#338). Another teacher's request and a
- * missing one end in the same 404.
+ * intro's stage and «Итог вводного» (#338). «Оффер» and «Стал учеником»
+ * (#340) while the request is open. Another teacher's request and a missing
+ * one end in the same 404.
  */
 export default async function RequestPage({ params }: Props) {
   const { id } = await params;
@@ -26,14 +27,18 @@ export default async function RequestPage({ params }: Props) {
   let request;
   let brief;
   let games;
+  let offer;
   try {
     request = await caller.teacher.requests.get({ id });
     brief = await caller.teacher.requests.brief({ id });
     games = await caller.teacher.requests.introGames({ id });
+    offer = await caller.teacher.requests.offer({ id });
   } catch (error) {
     if (isNotFound(error)) notFound();
     throw error;
   }
+  // «Отказ» and «Стал учеником» close the request: no offer, no card to make.
+  const open = request.stage !== "declined" && request.stage !== "became_student";
   return (
     <main className="flex flex-col gap-4">
       <p>
@@ -49,6 +54,7 @@ export default async function RequestPage({ params }: Props) {
         {request.schoolYear && <span>{request.schoolYear} класс</span>}
         {request.contact && <span>{request.contact}</span>}
       </p>
+      {open && <BecomeStudent requestId={request.id} knownLevel={offer.level ?? request.introLevel} />}
       {/* Booked from «Заявка» only (#338): later stages have their intro, or are past it. */}
       {request.stage === "request" && <IntroBooking requestId={request.id} today={todayIn((await caller.teacher.settings.get()).timeZone)} />}
       {games.length > 0 && (
@@ -69,7 +75,7 @@ export default async function RequestPage({ params }: Props) {
         </section>
       )}
       <IntroOutcome requestId={request.id} level={request.introLevel} notes={request.introNotes} />
-      <RequestBrief requestId={request.id} brief={brief} />
+      <BriefAndOffer requestId={request.id} brief={brief} offer={offer} open={open} />
     </main>
   );
 }
