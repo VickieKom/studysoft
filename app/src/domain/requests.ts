@@ -13,19 +13,39 @@ export const REQUEST_SOURCE_LABELS: Record<RequestSource, string> = {
 };
 
 /**
- * The stages a request moves through by hand, in their order. «Стал
- * учеником» comes with #340, which creates the student's card.
+ * The stages a request moves through by hand, in their order, then «Отказ».
+ * «Стал учеником» is not chosen by hand: its button makes the student's card
+ * (#340), and the request stays there.
  */
 export const OPEN_STAGES = ["request", "intro_booked", "intro_held", "offer_sent"] as const;
-export const REQUEST_STAGES = [...OPEN_STAGES, "declined"] as const;
+export const REQUEST_STAGES = [...OPEN_STAGES, "became_student", "declined"] as const;
 export type RequestStage = (typeof REQUEST_STAGES)[number];
 export const REQUEST_STAGE_LABELS: Record<RequestStage, string> = {
   request: "Заявка",
   intro_booked: "Вводный записан",
   intro_held: "Вводный проведён",
   offer_sent: "Оффер отправлен",
+  became_student: "Стал учеником",
   declined: "Отказ",
 };
+/** The stages chosen by hand with «Этап». */
+export const MOVABLE_STAGES = [...OPEN_STAGES, "declined"] as const;
+
+/** The offer's status (#340): a draft until its link or text is copied; then the teacher sets it. */
+export const OFFER_STATUSES = ["draft", "sent", "accepted", "declined"] as const;
+export type OfferStatus = (typeof OFFER_STATUSES)[number];
+export const OFFER_STATUS_LABELS: Record<OfferStatus, string> = {
+  draft: "черновик",
+  sent: "отправлен",
+  accepted: "принят",
+  declined: "отказ",
+};
+
+export const MAX_OFFER_TEXT_LENGTH = 2_000;
+export const MAX_OFFER_SLOT_LENGTH = 100;
+export const MAX_OFFER_SLOTS = 10;
+export const MAX_OFFER_PRICE = 1_000_000;
+export const MAX_PARENT_CONTACT_LENGTH = 200;
 
 /** Why a family said no, asked for by «Отказ». */
 export const DECLINE_REASONS = ["expensive", "time", "other_teacher", "no_answer", "other"] as const;
